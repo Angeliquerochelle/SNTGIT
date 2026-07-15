@@ -1,0 +1,312 @@
+﻿@layout LoginLayout
+@page "/register"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@using System.Text.RegularExpressions
+@inject IJSRuntime JS
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject IConfiguration Config
+<PageTitle>Register | SNAP TRACK</PageTitle>
+<div class="auth-body">
+    <button class="icon-button theme-toggle auth-theme-toggle" type="button"
+            data-theme-toggle aria-label="Switch color theme" title="Switch color theme">
+        <i class="bi bi-moon-stars" data-theme-icon aria-hidden="true"></i>
+    </button>
+    <main class="auth-page">
+        <section class="auth-card">
+            <a class="auth-brand" href="/">
+                <span class="brand-icon" style="background: transparent;">
+                    <img src="images/scclogo.png" alt="SCC Logo" style="width: 100%; height: 100%; object-fit: contain;" />
+                </span>
+                <span>
+                    <strong>SNAP TRACK</strong>
+                    <small>Create your workspace account.</small>
+                </span>
+            </a>
+            <div class="auth-visual">
+                <img src="assets/images/png/dasher-ui-bootstrap-5.jpg"
+                     alt="SNAP TRACK dashboard interface" />
+            </div>
+            @if (errorMessage != null)
+            {
+                <div class="alert alert-danger py-2">@errorMessage</div>
+            }
+            <form method="post" action="/account/register">
+                <AntiforgeryToken />
+                <div class="mb-4">
+                    <p class="eyebrow mb-1">Secure Access</p>
+                    <h1 class="h3 mb-1">Register</h1>
+                    <p class="text-muted mb-0">Create your workspace account.</p>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label" for="role">I am a</label>
+                    <select id="role" name="role" class="form-select" required @bind="selectedRole">
+                        <option value="" disabled selected>Select your role</option>
+                        <option value="Student">Student</option>
+                        <option value="Dean">Dean</option>
+                        <option value="Coordinator">Coordinator</option>
+                        <option value="Supervisor">Supervisor</option>
+                    </select>
+                </div>
+
+                <div class="row g-2 mb-3 mx-0">
+                    <div class="col-5">
+                        <label class="form-label" for="firstName">First name</label>
+                        <input id="firstName" name="firstName" type="text" class="form-control" required />
+                    </div>
+                    <div class="col-2">
+                        <label class="form-label" for="middleInitial">M.I.</label>
+                        <input id="middleInitial" name="middleInitial" type="text" class="form-control" maxlength="1" />
+                    </div>
+                    <div class="col-5">
+                        <label class="form-label" for="lastName">Last name</label>
+                        <input id="lastName" name="lastName" type="text" class="form-control" required />
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label" for="email">Email address</label>
+                    <input id="email" name="email" type="email" class="form-control" required
+                           placeholder="@(selectedRole == "Student" ? "yourname@southernchristiancollege.edu.ph" : "you@example.com")" />
+                    @if (selectedRole == "Student")
+                    {
+                        <div class="form-text">Must be your @StudentEmailDomain school email.</div>
+                    }
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label" for="password">Password</label>
+                    <input id="password" name="password" type="password" class="form-control" minlength="6" required
+                           @bind="passwordValue" @bind:event="oninput" autocomplete="new-password" />
+
+                    @if (!string.IsNullOrEmpty(passwordValue))
+                    {
+                        <div class="mt-2">
+                            <div class="progress" style="height:6px;">
+                                <div class="progress-bar @StrengthBarClass" role="progressbar"
+                                     style="width:@(StrengthPercent)%;"
+                                     aria-valuenow="@StrengthPercent" aria-valuemin="0" aria-valuemax="100">
+                                </div>
+                            </div>
+                            <small class="text-muted d-flex align-items-center gap-1 mt-1">
+                                Password strength:
+                                <strong class="@StrengthTextClass">@StrengthLabel</strong>
+                            </small>
+                            @if (StrengthHints.Count > 0)
+                            {
+                                <ul class="text-muted small mb-0 mt-1 ps-3">
+                                    @foreach (var hint in StrengthHints)
+                                    {
+                                        <li>@hint</li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <div class="row g-2 mb-3 mx-0">
+                    <div class="col-6">
+                        <label class="form-label" for="contactNo">Contact number</label>
+                        <input id="contactNo" name="contactNo" type="text" class="form-control" />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label" for="genderId">Gender</label>
+                        <select id="genderId" name="genderId" class="form-select">
+                            <option value="">— Select —</option>
+                            @foreach (var g in genders)
+                            {
+                                <option value="@g.Id">@g.Name</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                @if (selectedRole == "Student")
+                {
+                    <div class="mb-3">
+                        <label class="form-label" for="studentNo">Student No.</label>
+                        <input id="studentNo" name="studentNo" type="text" class="form-control" required />
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-6">
+                            <label class="form-label" for="programId">Program</label>
+                            <select id="programId" name="programId" class="form-select">
+                                <option value="">— Select program —</option>
+                                @foreach (var p in programs)
+                                {
+                                    <option value="@p.Id">@p.Code — @p.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label" for="section">Section</label>
+                            <input id="section" name="section" type="text" class="form-control" />
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="academicYearId">Academic Year (Batch)</label>
+                        <select id="academicYearId" name="academicYearId" class="form-select">
+                            <option value="">— Select academic year —</option>
+                            @foreach (var ay in academicYears)
+                            {
+                                <option value="@ay.Id">@ay.Label</option>
+                            }
+                        </select>
+                    </div>
+                }
+
+                @if (selectedRole is "Dean" or "Coordinator")
+                {
+                    <div class="mb-3">
+                        <label class="form-label" for="departmentId">Department</label>
+                        <select id="departmentId" name="departmentId" class="form-select">
+                            <option value="">— Select department —</option>
+                            @foreach (var d in departments)
+                            {
+                                <option value="@d.Id">@d.Code — @d.Name</option>
+                            }
+                        </select>
+                    </div>
+                }
+
+                @if (selectedRole == "Supervisor")
+                {
+                    <div class="mb-3">
+                        <label class="form-label" for="position">Position</label>
+                        <input id="position" name="position" type="text" class="form-control" />
+                    </div>
+                }
+
+                @* ── CAPTCHA widget ── *@
+                <div class="mb-3 recaptcha-wrapper">
+                    <div class="g-recaptcha" data-sitekey="@captchaSiteKey"></div>
+                </div>
+
+                <button class="btn btn-primary w-100" type="submit">
+                    <i class="bi bi-person-plus" aria-hidden="true"></i> Create Account
+                </button>
+            </form>
+            <div class="auth-footer">
+                Already have an account? <a href="/login">Sign in</a>
+            </div>
+        </section>
+    </main>
+</div>
+@code {
+    private const string StudentEmailDomain = "@southernchristiancollege.edu.ph";
+
+    private string selectedRole = string.Empty;
+    private string? errorMessage;
+    private bool themeToggleInitialized;
+    private string captchaSiteKey => Config["Recaptcha:SiteKey"] ?? string.Empty;
+
+    private List<AcademicProgram> programs = [];
+    private List<Gender> genders = [];
+    private List<AcademicYear> academicYears = [];
+    private List<Department> departments = [];
+
+    private string passwordValue = string.Empty;
+
+    private int StrengthScore
+    {
+        get
+        {
+            var pwd = passwordValue ?? string.Empty;
+            var score = 0;
+            if (pwd.Length >= 6) score++;
+            if (pwd.Length >= 10) score++;
+            if (Regex.IsMatch(pwd, "[0-9]")) score++;
+            if (Regex.IsMatch(pwd, "[A-Z]") && Regex.IsMatch(pwd, "[a-z]")) score++;
+            if (Regex.IsMatch(pwd, "[^a-zA-Z0-9]")) score++;
+            return score;
+        }
+    }
+
+    private int StrengthPercent => (int)Math.Round(StrengthScore / 5.0 * 100);
+
+    private (string Label, string BarClass, string TextClass) StrengthDisplay => StrengthScore switch
+    {
+        <= 1 => ("Weak", "bg-danger", "text-danger"),
+        2 or 3 => ("Fair", "bg-warning", "text-warning"),
+        4 => ("Good", "bg-info", "text-info"),
+        _ => ("Strong", "bg-success", "text-success")
+    };
+
+    private string StrengthLabel => StrengthDisplay.Label;
+    private string StrengthBarClass => StrengthDisplay.BarClass;
+    private string StrengthTextClass => StrengthDisplay.TextClass;
+
+    private List<string> StrengthHints
+    {
+        get
+        {
+            var pwd = passwordValue ?? string.Empty;
+            var hints = new List<string>();
+            if (pwd.Length < 6) hints.Add("At least 6 characters (required).");
+            if (!Regex.IsMatch(pwd, "[0-9]")) hints.Add("Add a number (required).");
+            if (!Regex.IsMatch(pwd, "[A-Z]") || !Regex.IsMatch(pwd, "[a-z]")) hints.Add("Mix uppercase and lowercase letters (recommended).");
+            if (!Regex.IsMatch(pwd, "[^a-zA-Z0-9]")) hints.Add("Add a symbol like !@@#$ (recommended).");
+            return hints;
+        }
+    }
+
+    [SupplyParameterFromQuery(Name = "error")]
+    private string? Error { get; set; }
+
+    [SupplyParameterFromQuery(Name = "detail")]
+    private string? ErrorDetail { get; set; }
+
+    protected override void OnInitialized()
+    {
+        errorMessage = Error switch
+        {
+            "missing" => "Please fill in all required fields.",
+            "role" => "Please select a valid role.",
+            "schoolemail" => $"Students must register using their {StudentEmailDomain} email.",
+            "studentno" => "Student number is required.",
+            "exists" => "An account with that email already exists.",
+            "captcha" => "Please complete the CAPTCHA verification.",
+            "identity" => ErrorDetail ?? "There was a problem creating your account.",
+            "profile" => "Your account could not be fully created. Please try again.",
+            _ => null
+        };
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            if (!themeToggleInitialized)
+            {
+                themeToggleInitialized = true;
+                await JS.InvokeVoidAsync("adminHMD.initThemeToggle");
+            }
+
+            await LoadLookupsAsync();
+
+            // Trigger reCAPTCHA render after Blazor hydrates the DOM
+            await JS.InvokeVoidAsync("renderCaptcha");
+        }
+    }
+
+    private async Task LoadLookupsAsync()
+    {
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            programs = await db.Programs.AsNoTracking().OrderBy(p => p.Name).ToListAsync();
+            genders = await db.Genders.AsNoTracking().OrderBy(g => g.Name).ToListAsync();
+            academicYears = await db.AcademicYears.AsNoTracking().OrderByDescending(a => a.StartYear).ToListAsync();
+            departments = await db.Departments.AsNoTracking().OrderBy(d => d.Name).ToListAsync();
+            StateHasChanged();
+        }
+        catch
+        {
+            // Non-fatal — dropdowns just render empty
+        }
+    }
+}

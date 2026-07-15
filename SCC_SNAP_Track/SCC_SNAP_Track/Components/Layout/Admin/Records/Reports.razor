@@ -1,0 +1,522 @@
+﻿@layout AdminLayout
+@page "/admin/records/reports"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>Reports | SNAP TRACK</PageTitle>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     GENERATE REPORT MODAL
+════════════════════════════════════════════════════════════════ -->
+@if (showGenerateModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-dialog-centered" style="max-width:460px;">
+            <div class="modal-content">
+
+                <div class="modal-header border-0 pb-0">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="page-icon" style="width:36px;height:36px;font-size:1rem;">
+                            <i class="bi bi-file-earmark-plus" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <p class="eyebrow mb-0" style="font-size:.7rem;">Reports</p>
+                            <h5 class="modal-title mb-0">Generate Report</h5>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="() => showGenerateModal = false" aria-label="Close" disabled="@isGenerating"></button>
+                </div>
+
+                <div class="modal-body pt-3">
+                    @if (!string.IsNullOrEmpty(generateError))
+                    {
+                        <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                            <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                            <span>@generateError</span>
+                        </div>
+                    }
+
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label class="form-label" for="genStudent">Student <span class="text-danger">*</span></label>
+                            <select class="form-select @(genValidated && string.IsNullOrEmpty(genStudentId) ? "is-invalid" : "")"
+                                    id="genStudent" @bind="genStudentId" disabled="@isGenerating">
+                                <option value="">— Select student —</option>
+                                @foreach (var s in students)
+                                {
+                                    <option value="@s.Id">@s.FirstName @s.LastName (@s.StudentNo)</option>
+                                }
+                            </select>
+                            <div class="invalid-feedback">Please select a student.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="genType">Report Type <span class="text-danger">*</span></label>
+                            <select class="form-select" id="genType" @bind="genType" disabled="@isGenerating">
+                                <option value="Monthly">Monthly</option>
+                                <option value="Weekly">Weekly</option>
+                                <option value="Final">Final</option>
+                                <option value="Daily">Daily</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="genPeriod">Period <span class="text-danger">*</span></label>
+                            <input class="form-control @(genValidated && string.IsNullOrWhiteSpace(genPeriod) ? "is-invalid" : "")"
+                                   id="genPeriod" type="text" @bind="genPeriod" disabled="@isGenerating"
+                                   placeholder="e.g. June 2026" />
+                            <div class="invalid-feedback">Period is required.</div>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-info d-flex align-items-start gap-2 py-2 mt-3 mb-0">
+                        <i class="bi bi-info-circle flex-shrink-0 mt-1"></i>
+                        <span class="small">
+                            Hours, present days, and absent days will be computed automatically
+                            from the student's recorded attendance punches. Every saved punch already
+                            passed the geofence check, so there is no separate approval step to filter by.
+                        </span>
+                    </div>
+                </div>
+
+                <div class="modal-footer border-0 pt-0">
+                    <button class="btn btn-outline-secondary" @onclick="() => showGenerateModal = false" disabled="@isGenerating">Cancel</button>
+                    <button class="btn btn-primary" @onclick="HandleGenerate" disabled="@isGenerating">
+                        @if (isGenerating)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Generating…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-file-earmark-check me-1"></i>
+                            <span>Generate</span>
+                        }
+                    </button>
+                </div>
+
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     VIEW REPORT MODAL
+════════════════════════════════════════════════════════════════ -->
+@if (viewingReport is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-dialog-centered" style="max-width:480px;">
+            <div class="modal-content">
+
+                <div class="modal-header border-0 pb-0">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="page-icon" style="width:36px;height:36px;font-size:1rem;">
+                            <i class="bi bi-file-earmark-bar-graph" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <p class="eyebrow mb-0" style="font-size:.7rem;">@viewingReport.ReportType Report</p>
+                            <h5 class="modal-title mb-0">@viewingReport.Period</h5>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="() => viewingReport = null" aria-label="Close"></button>
+                </div>
+
+                <div class="modal-body pt-3">
+                    <p class="fw-semibold mb-3">
+                        <i class="bi bi-person me-1"></i>
+                        @viewingReport.Student?.FirstName @viewingReport.Student?.LastName
+                        <span class="text-muted fw-normal small ms-1">@viewingReport.Student?.StudentNo</span>
+                    </p>
+
+                    <div class="row g-3">
+                        <div class="col-4">
+                            <div class="p-3 rounded text-center" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">Total Hours</p>
+                                <p class="fw-bold h5 mb-0" style="color:var(--admin-primary);">@viewingReport.TotalHoursRendered.ToString("F2")</p>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="p-3 rounded text-center" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">Present Days</p>
+                                <p class="fw-bold h5 mb-0" style="color:var(--admin-success);">@viewingReport.TotalPresentDays</p>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="p-3 rounded text-center" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">Absent Days</p>
+                                <p class="fw-bold h5 mb-0" style="color:var(--admin-danger);">@viewingReport.TotalAbsentDays</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="info-list mt-3">
+                        <div><span>Report Type</span><strong>@viewingReport.ReportType</strong></div>
+                        <div><span>Period</span><strong>@viewingReport.Period</strong></div>
+                        <div><span>Generated By</span><strong>@(viewingReport.GeneratedBy?.FullName ?? viewingReport.GeneratedByUserId)</strong></div>
+                        <div><span>Date Created</span><strong>@viewingReport.DateCreated.ToLocalTime().ToString("MMM d, yyyy h:mm tt")</strong></div>
+                    </div>
+                </div>
+
+                <div class="modal-footer border-0 pt-0">
+                    <button class="btn btn-outline-secondary" @onclick="() => viewingReport = null">Close</button>
+                </div>
+
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     MAIN PAGE
+════════════════════════════════════════════════════════════════ -->
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-file-earmark-bar-graph" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Records</p>
+                <h1 class="h3 mb-1">Reports</h1>
+                <p class="text-muted mb-0">Generate and review student OJT progress reports.</p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2 flex-wrap">
+            <input class="form-control form-control-sm" style="max-width:200px;"
+                   type="search" placeholder="Search student…"
+                   value="@searchTerm" @oninput="OnSearchChanged" />
+            <select class="form-select form-select-sm" style="max-width:140px;" @bind="typeFilter" @bind:after="ApplyFilter">
+                <option value="">All Types</option>
+                <option value="Daily">Daily</option>
+                <option value="Weekly">Weekly</option>
+                <option value="Monthly">Monthly</option>
+                <option value="Final">Final</option>
+            </select>
+            <button class="btn btn-primary btn-sm" @onclick="OpenGenerateModal">
+                <i class="bi bi-file-earmark-plus" aria-hidden="true"></i> Generate Report
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>All Reports</span>
+                </h2>
+                <p class="text-muted mb-0">@filtered.Count of @items.Count reports.</p>
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading reports…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (filtered.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-file-earmark-bar-graph d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-3">@(items.Count == 0 ? "No reports yet." : "No reports match your filter.")</p>
+                @if (items.Count == 0)
+                {
+                    <button class="btn btn-primary btn-sm" @onclick="OpenGenerateModal">
+                        <i class="bi bi-file-earmark-plus me-1"></i> Generate the first one
+                    </button>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Student</th>
+                            <th scope="col">Period</th>
+                            <th scope="col">Type</th>
+                            <th scope="col">Hours</th>
+                            <th scope="col">Present</th>
+                            <th scope="col">Absent</th>
+                            <th scope="col">Generated</th>
+                            <th scope="col" class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var rep in pagedItems)
+                        {
+                            <tr>
+                                <td>
+                                    <div>
+                                        <p class="fw-semibold mb-0 small">@rep.Student?.FirstName @rep.Student?.LastName</p>
+                                        <p class="text-muted mb-0" style="font-size:.75rem;">@rep.Student?.StudentNo</p>
+                                    </div>
+                                </td>
+                                <td class="small">@rep.Period</td>
+                                <td>
+                                    <span class="badge @GetTypeBadge(rep.ReportType)">@rep.ReportType</span>
+                                </td>
+                                <td class="small fw-semibold">@rep.TotalHoursRendered.ToString("F2")</td>
+                                <td class="small">@rep.TotalPresentDays</td>
+                                <td class="small">@rep.TotalAbsentDays</td>
+                                <td class="small">@rep.DateCreated.ToLocalTime().ToString("MMM d, yyyy")</td>
+                                <td class="text-end">
+                                    <button class="btn btn-light btn-sm" @onclick="() => viewingReport = rep">
+                                        <i class="bi bi-eye me-1"></i> View
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3">
+                    <p class="text-muted small mb-0">
+                        Showing @(filtered.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, filtered.Count)
+                        of @filtered.Count reports
+                    </p>
+                    <nav aria-label="Reports pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pn = p;
+                                <li class="page-item @(pn == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pn)" @onclick:preventDefault="true">@pn</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<Report> items = [];
+    private List<Report> filtered = [];
+    private List<StudentProfile> students = [];
+    private Report? viewingReport;
+    private string searchTerm = string.Empty;
+    private string typeFilter = string.Empty;
+    private bool isLoading = true;
+    private bool isGenerating;
+    private bool showGenerateModal;
+    private bool genValidated;
+    private string loadError = string.Empty;
+    private string generateError = string.Empty;
+    private string currentUserId = string.Empty;
+
+    // Generate form
+    private string genStudentId = string.Empty;
+    private string genType = "Monthly";
+    private string genPeriod = string.Empty;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    private const int pageSize = 15;
+    private int currentPage = 1;
+    private List<Report> pagedItems = [];
+    private int totalPages => (int)Math.Ceiling(filtered.Count / (double)pageSize);
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedItems = filtered.Skip((currentPage - 1) * pageSize).Take(pageSize).ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            var auth = await AuthState.GetAuthenticationStateAsync();
+            currentUserId = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? string.Empty;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true; loadError = string.Empty; StateHasChanged();
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            items = await db.Reports
+                .AsNoTracking()
+                .Include(r => r.Student)
+                .Include(r => r.GeneratedBy)
+                .OrderByDescending(r => r.DateCreated)
+                .ToListAsync();
+
+            students = await db.StudentProfiles
+                .AsNoTracking()
+                .OrderBy(s => s.LastName)
+                .Select(s => new StudentProfile
+                {
+                    Id = s.Id,
+                    FirstName = s.FirstName,
+                    LastName = s.LastName,
+                    StudentNo = s.StudentNo
+                })
+                .ToListAsync();
+
+            ApplyFilter();
+        }
+        catch (Exception ex) { loadError = $"Could not load reports: {ex.Message}"; }
+        finally { isLoading = false; StateHasChanged(); }
+    }
+
+    private void OnSearchChanged(ChangeEventArgs e)
+    {
+        searchTerm = e.Value?.ToString() ?? string.Empty;
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        currentPage = 1;
+        filtered = items.Where(r =>
+        {
+            var matchSearch = string.IsNullOrWhiteSpace(searchTerm) ||
+                (r.Student?.FirstName?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (r.Student?.LastName?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (r.Student?.StudentNo?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false);
+            var matchType = string.IsNullOrEmpty(typeFilter) || r.ReportType == typeFilter;
+            return matchSearch && matchType;
+        }).ToList();
+        ApplyPaging();
+    }
+
+    private void OpenGenerateModal()
+    {
+        genStudentId = string.Empty;
+        genType = "Monthly";
+        genPeriod = string.Empty;
+        genValidated = false;
+        generateError = string.Empty;
+        showGenerateModal = true;
+    }
+
+    private async Task HandleGenerate()
+    {
+        genValidated = true;
+        generateError = string.Empty;
+
+        if (string.IsNullOrEmpty(genStudentId) || string.IsNullOrWhiteSpace(genPeriod)) return;
+
+        isGenerating = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            // Compute stats from attendance records. There is no separate
+            // "Approved" status anymore — every saved punch already passed
+            // the geofence check at capture time, so every record counts.
+            var attendanceRows = await db.AttendanceRecords
+                .AsNoTracking()
+                .Where(a => a.StudentProfileId == int.Parse(genStudentId))
+                .ToListAsync();
+
+            var totalHours = attendanceRows.Sum(a => a.TotalHours);
+            var presentDays = attendanceRows.Select(a => a.Date.Date).Distinct().Count();
+
+            // Absent days: business days in the student's OJT period minus present days
+            var student = await db.StudentProfiles.AsNoTracking().FirstOrDefaultAsync(s => s.Id == int.Parse(genStudentId));
+            var absentDays = 0;
+            if (student?.OjtStartDate.HasValue == true && student.OjtEndDate.HasValue)
+            {
+                var start = student.OjtStartDate.Value.Date;
+                var end = student.OjtEndDate.Value.Date;
+                var businessDays = Enumerable.Range(0, (end - start).Days + 1)
+                    .Select(d => start.AddDays(d))
+                    .Count(d => d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday);
+                absentDays = Math.Max(0, businessDays - presentDays);
+            }
+
+            db.Reports.Add(new Report
+            {
+                StudentProfileId = int.Parse(genStudentId),
+                GeneratedByUserId = currentUserId,
+                TotalHoursRendered = totalHours,
+                TotalPresentDays = presentDays,
+                TotalAbsentDays = absentDays,
+                ReportType = genType,
+                Period = genPeriod.Trim()
+            });
+            await db.SaveChangesAsync();
+
+            showGenerateModal = false;
+            ShowToast("Report generated successfully.", true);
+            await LoadAsync();
+        }
+        catch (Exception ex) { generateError = $"Could not generate: {ex.Message}"; }
+        finally { isGenerating = false; }
+    }
+
+    private static string GetTypeBadge(string t) => t switch
+    {
+        "Final" => "text-bg-primary",
+        "Monthly" => "text-bg-info",
+        "Weekly" => "text-bg-secondary",
+        _ => "text-bg-secondary"
+    };
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) => { toastMessage = string.Empty; _toastTimer?.Dispose(); InvokeAsync(StateHasChanged); };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+}

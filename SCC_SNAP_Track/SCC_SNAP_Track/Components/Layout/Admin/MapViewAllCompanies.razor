@@ -1,0 +1,183 @@
+﻿@layout AdminLayout
+@page "/admin/map"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>Map View | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-geo-alt" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Records</p>
+                <h1 class="h3 mb-1">Map View</h1>
+                <p class="text-muted mb-0">All OJT host companies connected to SCC, plotted by their geofenced site location.</p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2">
+            <select class="form-select form-select-sm" style="max-width:160px;" @bind="statusFilter" @bind:after="ApplyFilterAndRefresh">
+                <option value="all">All Statuses</option>
+                <option value="active">Active Only</option>
+                <option value="inactive">Inactive Only</option>
+            </select>
+            <button class="btn btn-outline-secondary btn-sm" @onclick="LoadAsync" disabled="@isLoading">
+                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh
+            </button>
+        </div>
+    </div>
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-pin-map" aria-hidden="true"></i>
+                    <span>Company Locations</span>
+                </h2>
+                <p class="text-muted mb-0">
+                    @if (isLoading)
+                    {
+                        <span>Loading…</span>
+                    }
+                    else
+                    {
+                        <span>@plottedCount of @totalCount @(totalCount == 1 ? "company" : "companies") shown on the map. @(skippedCount > 0 ? $"{skippedCount} skipped (no coordinates set)." : "")</span>
+                    }
+                </p>
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading company locations…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="LoadAsync">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (plottedCount == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-pin-map d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">No companies with coordinates to display yet.</p>
+                <p class="mb-0" style="font-size:.8rem;">Add or edit a company and set its latitude/longitude to see it here.</p>
+            </div>
+        }
+        else
+        {
+            <div id="allCompaniesMap" style="height:560px;border-radius:8px;overflow:hidden;border:1px solid var(--bs-border-color);"></div>
+            <p class="text-muted mb-0 mt-2" style="font-size:.75rem;">
+                <i class="bi bi-info-circle me-1"></i>Click any pin for company details. Map data &copy; OpenStreetMap contributors.
+            </p>
+        }
+    </section>
+</div>
+
+@code {
+    private const string MapElementId = "allCompaniesMap";
+
+    private List<Company> allCompanies = [];
+    private bool isLoading = true;
+    private string loadError = string.Empty;
+    private string statusFilter = "all";
+    private bool _mapNeedsInit;
+
+    private int totalCount => allCompanies.Count;
+    private int plottedCount => FilteredCompanies().Count(c => c.Latitude != 0 || c.Longitude != 0);
+    private int skippedCount => FilteredCompanies().Count(c => c.Latitude == 0 && c.Longitude == 0);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await LoadAsync();
+
+        if (_mapNeedsInit && plottedCount > 0)
+        {
+            _mapNeedsInit = false;
+            await Task.Delay(50);
+            await RenderMarkers();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true; loadError = string.Empty; StateHasChanged();
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            allCompanies = await db.Companies.AsNoTracking().OrderBy(c => c.CompanyName).ToListAsync();
+            _mapNeedsInit = true;
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Could not load companies: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ApplyFilterAndRefresh()
+    {
+        _mapNeedsInit = true;
+        StateHasChanged();
+        await Task.Delay(50);
+        await RenderMarkers();
+    }
+
+    private List<Company> FilteredCompanies()
+    {
+        return statusFilter switch
+        {
+            "active" => allCompanies.Where(c => c.IsActive).ToList(),
+            "inactive" => allCompanies.Where(c => !c.IsActive).ToList(),
+            _ => allCompanies
+        };
+    }
+
+    private async Task RenderMarkers()
+    {
+        var payload = FilteredCompanies()
+            .Where(c => c.Latitude != 0 || c.Longitude != 0)
+            .Select(c => new
+            {
+                id = c.Id,
+                companyName = c.CompanyName,
+                address = c.Address,
+                contactPerson = c.ContactPerson,
+                contactNo = c.ContactNo,
+                latitude = c.Latitude,
+                longitude = c.Longitude,
+                isActive = c.IsActive
+            })
+            .ToList();
+
+        await JS.InvokeVoidAsync("leafletPicker.initMultiMarker", MapElementId, payload);
+    }
+
+    public void Dispose()
+    {
+        // Map cleanup happens client-side automatically on navigation;
+        // explicit destroy isn't required here since this is a full page, not a modal.
+    }
+}

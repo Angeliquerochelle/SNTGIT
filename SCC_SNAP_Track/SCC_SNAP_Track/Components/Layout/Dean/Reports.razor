@@ -1,0 +1,260 @@
+﻿@layout DeanLayout
+@page "/dean/reports"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@using System.Text
+@using System.Text.Json
+@attribute [Authorize(Roles = "Dean")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject IJSRuntime JS
+
+<PageTitle>Reports | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-file-earmark-bar-graph" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Program Oversight</p>
+                <h1 class="h3 mb-1">Reports</h1>
+                <p class="text-muted mb-0">Attendance and hours reports across all companies.</p>
+            </div>
+        </div>
+        <div class="heading-actions">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="ExportReports" disabled="@(filteredReports.Count == 0)">
+                <i class="bi bi-download" aria-hidden="true"></i> Export CSV
+            </button>
+        </div>
+    </div>
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>Generated Reports</span>
+                </h2>
+                <p class="text-muted mb-0">@filteredReports.Count of @allReports.Count report(s) on record.</p>
+            </div>
+            <div class="d-flex gap-2 flex-wrap">
+                <input class="form-control form-control-sm" style="max-width:200px;" type="search"
+                       placeholder="Search student or company" @bind="searchTerm" @bind:event="oninput" @bind:after="ApplyFilters" />
+                <select class="form-select form-select-sm" style="max-width:150px;" @bind="typeFilter" @bind:after="ApplyFilters">
+                    <option value="">All Types</option>
+                    <option value="Daily">Daily</option>
+                    <option value="Weekly">Weekly</option>
+                    <option value="Monthly">Monthly</option>
+                    <option value="Final">Final</option>
+                </select>
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading reports…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (filteredReports.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-file-earmark-x d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">No reports match your filters.</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Student</th>
+                            <th>Company</th>
+                            <th>Type</th>
+                            <th>Period</th>
+                            <th>Hours Rendered</th>
+                            <th>Present</th>
+                            <th>Absent</th>
+                            <th>Generated</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in pagedReports)
+                        {
+                            <tr>
+                                <td>
+                                    <p class="fw-semibold mb-0 small">@r.Student?.FirstName @r.Student?.LastName</p>
+                                    <p class="text-muted mb-0" style="font-size:.75rem;">@r.Student?.StudentNo</p>
+                                </td>
+                                <td class="small">@(r.Student?.Company?.CompanyName ?? "—")</td>
+                                <td><span class="badge text-bg-secondary">@r.ReportType</span></td>
+                                <td class="small">@r.Period</td>
+                                <td class="small">@r.TotalHoursRendered.ToString("0.0")</td>
+                                <td class="small">@r.TotalPresentDays</td>
+                                <td class="small">@r.TotalAbsentDays</td>
+                                <td class="small">@r.DateCreated.ToLocalTime().ToString("MMM d, yyyy")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3 px-3 pb-2">
+                    <p class="text-muted small mb-0">
+                        Showing @(filteredReports.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, filteredReports.Count)
+                        of @filteredReports.Count reports
+                    </p>
+                    <nav aria-label="Reports pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pageNum = p;
+                                <li class="page-item @(pageNum == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pageNum)" @onclick:preventDefault="true">@pageNum</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<Report> allReports = [];
+    private List<Report> filteredReports = [];
+    private List<Report> pagedReports = [];
+    private string searchTerm = string.Empty;
+    private string typeFilter = string.Empty;
+    private bool isLoading = true;
+    private string loadError = string.Empty;
+
+    private const int pageSize = 15;
+    private int currentPage = 1;
+    private int totalPages => (int)Math.Ceiling(filteredReports.Count / (double)pageSize);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        loadError = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            allReports = await db.Reports
+                .AsNoTracking()
+                .Include(r => r.Student).ThenInclude(s => s!.Company)
+                .OrderByDescending(r => r.DateCreated)
+                .ToListAsync();
+
+            ApplyFilters();
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Could not load reports: {ex.Message}";
+            allReports = [];
+            filteredReports = [];
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ApplyFilters()
+    {
+        currentPage = 1;
+        IEnumerable<Report> query = allReports;
+
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var term = searchTerm.Trim();
+            query = query.Where(r =>
+                (r.Student != null && r.Student.FullName.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                (r.Student?.Company != null && r.Student.Company.CompanyName.Contains(term, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        if (!string.IsNullOrEmpty(typeFilter))
+            query = query.Where(r => r.ReportType == typeFilter);
+
+        filteredReports = query.ToList();
+        ApplyPaging();
+    }
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedReports = filteredReports
+            .Skip((currentPage - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    private async Task ExportReports()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("Student,Student No,Company,Type,Period,Hours Rendered,Present Days,Absent Days,Generated");
+        foreach (var r in filteredReports)
+        {
+            var student = r.Student?.FullName ?? "";
+            var studentNo = r.Student?.StudentNo ?? "";
+            var company = r.Student?.Company?.CompanyName ?? "";
+            sb.AppendLine($"\"{student}\",\"{studentNo}\",\"{company}\",{r.ReportType},\"{r.Period}\",{r.TotalHoursRendered:0.0},{r.TotalPresentDays},{r.TotalAbsentDays},{r.DateCreated:yyyy-MM-dd}");
+        }
+
+        var csvJson = JsonSerializer.Serialize(sb.ToString());
+        var fileNameJson = JsonSerializer.Serialize($"dean-reports-{DateTime.Now:yyyyMMdd-HHmm}.csv");
+
+        await JS.InvokeVoidAsync("eval", $@"
+            (function() {{
+                var blob = new Blob([{csvJson}], {{ type: 'text/csv' }});
+                var link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = {fileNameJson};
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            }})();
+        ");
+    }
+}

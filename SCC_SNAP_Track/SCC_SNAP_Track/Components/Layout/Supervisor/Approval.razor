@@ -1,0 +1,380 @@
+﻿@layout SupervisorLayout
+@page "/supervisor/approvals"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Supervisor")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Approval | SNAP TRACK</PageTitle>
+
+<!-- Reject reason modal -->
+@if (rejectTargetId is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-dialog-centered" style="max-width:440px;">
+            <div class="modal-content">
+                <div class="modal-body p-4">
+                    <h5 class="fw-bold mb-1">
+                        <i class="bi bi-x-circle text-danger me-1"></i> Reject DTR — @rejectTargetLabel?
+                    </h5>
+                    <p class="text-muted mb-0 small">This will mark the DTR period as rejected. The student will need to check with you directly, since DTR periods don't currently store a written rejection reason.</p>
+                </div>
+                <div class="modal-footer border-0 pt-0 pb-3 px-4">
+                    <button class="btn btn-outline-secondary" @onclick="CancelReject" disabled="@isProcessing">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ConfirmReject" disabled="@isProcessing">
+                        @if (isProcessing)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2"></span>
+                        }
+                        Reject
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-check2-square" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">OJT Monitoring</p>
+                <h1 class="h3 mb-1">Approval</h1>
+                <p class="text-muted mb-0">
+                    Final review of your trainees' monthly DTRs. Daily attendance taps are auto-verified
+                    against each student's registered location, so no per-tap review is needed here.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-file-earmark-text" aria-hidden="true"></i>
+                    <span>DTR Periods</span>
+                </h2>
+                <p class="text-muted mb-0">@filteredDtr.Count of @allDtr.Count DTR submissions.</p>
+            </div>
+            <select class="form-select form-select-sm" style="max-width:170px;" @bind="statusFilter" @bind:after="ApplyFilters">
+                <option value="">All Statuses</option>
+                <option value="Submitted">Submitted</option>
+                <option value="Approved">Approved</option>
+                <option value="Rejected">Rejected</option>
+            </select>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading DTR periods…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (filteredDtr.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-check2-circle d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">No DTR periods match your filter.</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Student</th>
+                            <th>Period</th>
+                            <th>Total Hours</th>
+                            <th>Submitted</th>
+                            <th>Status</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in pagedDtr)
+                        {
+                            <tr>
+                                <td>
+                                    <p class="fw-semibold mb-0 small">@d.Student?.FirstName @d.Student?.LastName</p>
+                                    <p class="text-muted mb-0" style="font-size:.75rem;">@d.Student?.StudentNo</p>
+                                </td>
+                                <td class="small">@d.PeriodStart.ToString("MMM d") – @d.PeriodEnd.ToString("MMM d, yyyy")</td>
+                                <td class="small">@d.TotalHours.ToString("0.0")</td>
+                                <td class="small">@d.CreatedAt.ToLocalTime().ToString("MMM d, yyyy")</td>
+                                <td><span class="badge @GetStatusBadge(d.Status)">@d.Status</span></td>
+                                <td class="text-end">
+                                    @if (d.Status == "Submitted")
+                                    {
+                                        <div class="d-flex justify-content-end gap-1">
+                                            <button class="btn btn-success btn-sm" disabled="@isProcessing" @onclick="() => ApproveDtr(d.Id)">
+                                                <i class="bi bi-check2"></i> Approve
+                                            </button>
+                                            <button class="btn btn-outline-danger btn-sm" disabled="@isProcessing"
+                                                    @onclick='() => OpenReject(d.Id, $"{d.Student?.FirstName} {d.Student?.LastName}")'>
+                                                <i class="bi bi-x"></i> Reject
+                                            </button>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted small">
+                                            @(d.ApprovedAt.HasValue ? $"Reviewed {d.ApprovedAt.Value.ToLocalTime():MMM d, yyyy}" : "—")
+                                        </span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3 px-3 pb-2">
+                    <p class="text-muted small mb-0">
+                        Showing @(filteredDtr.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, filteredDtr.Count)
+                        of @filteredDtr.Count DTR periods
+                    </p>
+                    <nav aria-label="DTR pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pageNum = p;
+                                <li class="page-item @(pageNum == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pageNum)" @onclick:preventDefault="true">@pageNum</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<DailyTimeRecord> allDtr = [];
+    private List<DailyTimeRecord> filteredDtr = [];
+    private List<DailyTimeRecord> pagedDtr = [];
+    private int? companyId;
+    private string statusFilter = string.Empty;
+    private bool isLoading = true;
+    private bool isProcessing;
+    private string loadError = string.Empty;
+
+    private const int pageSize = 15;
+    private int currentPage = 1;
+    private int totalPages => (int)Math.Ceiling(filteredDtr.Count / (double)pageSize);
+
+    private int? rejectTargetId;
+    private string rejectTargetLabel = string.Empty;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadAsync();
+    }
+
+    private async Task<string?> GetCurrentUserIdAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var appUser = await UserManager.GetUserAsync(authState.User);
+        return appUser?.Id;
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        loadError = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            var userId = await GetCurrentUserIdAsync();
+            if (userId is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            companyId = await db.SupervisorProfiles
+                .AsNoTracking()
+                .Where(s => s.UserId == userId)
+                .Select(s => s.CompanyId)
+                .FirstOrDefaultAsync();
+
+            allDtr = companyId.HasValue
+                ? await db.DailyTimeRecords
+                    .AsNoTracking()
+                    .Include(d => d.Student)
+                    .Where(d => d.Student!.CompanyId == companyId)
+                    .OrderByDescending(d => d.PeriodStart)
+                    .ToListAsync()
+                : [];
+
+            ApplyFilters();
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Could not load approvals: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ApplyFilters()
+    {
+        currentPage = 1;
+        IEnumerable<DailyTimeRecord> query = allDtr;
+
+        if (!string.IsNullOrEmpty(statusFilter))
+            query = query.Where(d => d.Status == statusFilter);
+
+        filteredDtr = query.ToList();
+        ApplyPaging();
+    }
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedDtr = filteredDtr
+            .Skip((currentPage - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    private async Task ApproveDtr(int id)
+    {
+        isProcessing = true;
+        try
+        {
+            var userId = await GetCurrentUserIdAsync();
+            if (userId is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.DailyTimeRecords.FindAsync(id);
+            if (record is null) return;
+
+            record.Status = "Approved";
+            record.ApprovedByUserId = userId;
+            record.ApprovedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+
+            ShowToast("DTR period approved.", true);
+            await LoadAsync();
+        }
+        catch (Exception ex) { ShowToast($"Could not approve: {ex.Message}", false); }
+        finally { isProcessing = false; }
+    }
+
+    private void OpenReject(int id, string label)
+    {
+        rejectTargetId = id;
+        rejectTargetLabel = label;
+    }
+
+    private void CancelReject() => rejectTargetId = null;
+
+    private async Task ConfirmReject()
+    {
+        if (rejectTargetId is null) return;
+
+        isProcessing = true;
+        try
+        {
+            var userId = await GetCurrentUserIdAsync();
+            if (userId is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.DailyTimeRecords.FindAsync(rejectTargetId.Value);
+            if (record is not null)
+            {
+                record.Status = "Rejected";
+                record.ApprovedByUserId = userId;
+                record.ApprovedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+            }
+
+            ShowToast("DTR period rejected.", true);
+            rejectTargetId = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) { ShowToast($"Could not reject: {ex.Message}", false); }
+        finally { isProcessing = false; }
+    }
+
+    private static string GetStatusBadge(string status) => status switch
+    {
+        "Approved" => "text-bg-success",
+        "Submitted" => "text-bg-primary",
+        "Rejected" => "text-bg-danger",
+        _ => "text-bg-secondary"
+    };
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+}

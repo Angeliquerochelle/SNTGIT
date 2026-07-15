@@ -1,0 +1,871 @@
+﻿@layout StudentLayout
+@page "/student/time-in-out"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@using SCC_SNAP_Track.Services
+@using System.Text.Json
+@attribute [Authorize(Roles = "Student")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>Time In / Time Out | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-camera" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Attendance</p>
+                <h1 class="h3 mb-1">Time In / Time Out</h1>
+                <p class="text-muted mb-0">Capture your photo and confirm your location to log attendance.</p>
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mb-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    @if (isLoading)
+    {
+        <div class="panel">
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading…
+            </div>
+        </div>
+    }
+    else if (noCompanyAssigned)
+    {
+        <div class="panel p-5 text-center text-muted">
+            <i class="bi bi-building-slash d-block mb-2" style="font-size:2.5rem;"></i>
+            <h2 class="h5 mb-2 text-dark">No company assigned yet</h2>
+            <p class="mb-3">
+                You need to apply to a host company and get approved by your Dean/Coordinator
+                and Supervisor before you can time in or out.
+            </p>
+            <a href="/student/profile" class="btn btn-primary">
+                <i class="bi bi-building me-1" aria-hidden="true"></i> Apply to a Company
+            </a>
+        </div>
+    }
+    else if (studentNotFound)
+    {
+        <div class="panel p-5 text-center text-muted">
+            <i class="bi bi-person-slash d-block mb-2" style="font-size:2.5rem;"></i>
+            <p class="mb-0">Could not find your student record. Please contact your coordinator or admin.</p>
+        </div>
+    }
+    else if (submitted)
+    {
+        <div class="panel p-5 text-center">
+            <i class="bi bi-check-circle-fill text-success d-block mb-2" style="font-size:2.5rem;"></i>
+            <h2 class="h5 mb-2">@lastPunchLabel Recorded!</h2>
+            <p class="text-muted mb-3">
+                @(dayIsComplete
+                            ? "You've completed today's attendance. Great job!"
+                            : "Your entry has been verified and saved. Come back for your next time in/out.")
+        </p>
+        @if (dayIsComplete)
+            {
+                <a href="/student/dashboard" class="btn btn-primary">
+                    <i class="bi bi-house me-1" aria-hidden="true"></i> Back to Dashboard
+                </a>
+            }
+            else
+            {
+                <button class="btn btn-primary" @onclick="ContinueToNextPunch">
+                    <i class="bi bi-arrow-right-circle me-1" aria-hidden="true"></i> Continue
+                </button>
+            }
+        </div>
+    }
+    else if (dayIsComplete)
+    {
+        <div class="panel p-5 text-center">
+            <i class="bi bi-check-circle-fill text-success d-block mb-2" style="font-size:2.5rem;"></i>
+            <h2 class="h5 mb-2">You're all done for today!</h2>
+            <div class="info-list text-start d-inline-block mb-0">
+                <div><span>AM Time In</span><strong>@(todayRecord?.AmTimeIn?.ToString("h:mm tt") ?? "—")</strong></div>
+                <div><span>AM Time Out</span><strong>@(todayRecord?.AmTimeOut?.ToString("h:mm tt") ?? "—")</strong></div>
+                <div><span>PM Time In</span><strong>@(todayRecord?.PmTimeIn?.ToString("h:mm tt") ?? "—")</strong></div>
+                <div><span>PM Time Out</span><strong>@(todayRecord?.PmTimeOut?.ToString("h:mm tt") ?? "—")</strong></div>
+                <div><span>Total Hours</span><strong>@todayRecord?.TotalHours.ToString("0.##")</strong></div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2 class="h5 mb-1 section-title">
+                        <i class="bi @PunchIcon()" aria-hidden="true"></i>
+                        <span>@PunchLabel()</span>
+                        <span class="badge text-bg-primary ms-2" style="font-size:.7rem;vertical-align:middle;">
+                            Step @currentStep of 3
+                        </span>
+                    </h2>
+                    <p class="text-muted mb-0">@StepLabel()</p>
+                </div>
+            </div>
+
+            @* Notify the student that morning was auto-skipped because the
+               morning window already passed and they never timed in. *@
+            @if (currentStep == 1 && MorningWasSkipped())
+            {
+                <div class="alert alert-info d-flex align-items-start gap-2 py-2 mb-3">
+                    <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+                    <div>
+                        <strong class="d-block" style="font-size:.9rem;">Morning attendance skipped</strong>
+                        <p class="mb-0" style="font-size:.8rem;">
+                            You didn't have a duty in the morning, or the morning window (before @MorningWindowEnd.ToString(@"hh\:mm")) has already passed.
+                            You're proceeding directly to Afternoon Time In.
+                        </p>
+                    </div>
+                </div>
+            }
+
+            @* ===== Step 1: Camera ===== *@
+            <div class="@(currentStep == 1 ? "" : "d-none")">
+
+                @if (!string.IsNullOrEmpty(cameraError))
+                {
+                    <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                        <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                        <span>@cameraError</span>
+                    </div>
+                }
+
+                @if (string.IsNullOrEmpty(capturedPhoto))
+                {
+                    <video id="timeInOutVideo" autoplay playsinline
+                           class="rounded border w-100"
+                           style="max-width:480px;background:#000;aspect-ratio:4/3;border-radius:8px;overflow:hidden;border:1px solid var(--bs-border-color);"></video>
+                    <canvas id="timeInOutCanvas" class="d-none"></canvas>
+
+                    <div class="mt-3 d-flex flex-column flex-sm-row gap-2">
+                        @if (!cameraStarted)
+                        {
+                            <button class="btn btn-outline-secondary w-100 w-sm-auto" @onclick="StartCamera" disabled="@cameraBusy">
+                                @if (cameraBusy)
+                                {
+                                    <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                }
+                                else
+                                {
+                                    <i class="bi bi-camera-video me-1" aria-hidden="true"></i>
+                                }
+                                Start Camera
+                            </button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-primary w-100 w-sm-auto" @onclick="CapturePhoto" disabled="@capturingPhoto">
+                                @if (capturingPhoto)
+                                {
+                                    <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                    <span>Capturing…</span>
+                                }
+                                else
+                                {
+                                    <i class="bi bi-camera me-1" aria-hidden="true"></i>
+                                    <span>Capture Photo</span>
+                                }
+                            </button>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <img src="@capturedPhoto" class="rounded border" style="max-width:480px;width:100%;border-radius:8px;border:1px solid var(--bs-border-color);" />
+                    <div class="mt-3 d-flex flex-column flex-sm-row gap-2">
+                        <button class="btn btn-outline-secondary w-100 w-sm-auto" @onclick="RetakePhoto">
+                            <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i> Retake
+                        </button>
+                        <button class="btn btn-primary w-100 w-sm-auto" @onclick="GoToLocationStep">
+                            Confirm Location <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                }
+            </div>
+
+            @* ===== Step 2: Location + instant geofence check ===== *@
+            <div class="@(currentStep == 2 ? "" : "d-none")">
+
+                @if (locatingGps)
+                {
+                    <div class="p-5 text-center text-muted">
+                        <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                        Getting your GPS location…
+                    </div>
+                }
+                else if (!string.IsNullOrEmpty(gpsError))
+                {
+                    <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                        <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                        <span>@gpsError</span>
+                    </div>
+                    <div class="d-flex flex-column flex-sm-row gap-2">
+                        <button class="btn btn-outline-secondary w-100 w-sm-auto" @onclick="BackToPhotoStep">
+                            <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Back
+                        </button>
+                        <button class="btn btn-primary w-100 w-sm-auto" @onclick="StartLocating">
+                            <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i> Try Again
+                        </button>
+                    </div>
+                }
+                else
+                {
+                    <div id="timeInOutMap" style="height:300px;border-radius:8px;overflow:hidden;border:1px solid var(--bs-border-color);" class="mb-3"></div>
+
+                    @if (gpsAccuracy.HasValue && gpsAccuracy.Value > AccuracyWarningThresholdMeters)
+                    {
+                        <div class="alert alert-warning d-flex align-items-start gap-2 py-2 mb-3">
+                            <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
+                            <div>
+                                <strong class="d-block" style="font-size:.9rem;">
+                                    Low GPS accuracy (&plusmn;@gpsAccuracy.Value.ToString("F0")m)
+                                </strong>
+                                <p class="mb-0" style="font-size:.8rem;">
+                                    Your location may not be precise — common on desktop/laptop browsers or indoors.
+                                    Try your phone with GPS on, or step outside.
+                                </p>
+                            </div>
+                        </div>
+                    }
+
+                    @* Instant auto accept/reject — this is the whole point:
+                       the student finds out right here whether they're
+                       allowed to time in/out, with no supervisor queue. *@
+                    @if (isWithinGeofence)
+                    {
+                        <div class="alert alert-success d-flex align-items-start gap-2 py-2 mb-3">
+                            <i class="bi bi-check-circle-fill flex-shrink-0 mt-1"></i>
+                            <div>
+                                <strong class="d-block" style="font-size:.9rem;">You're within @geofenceSourceName</strong>
+                                <p class="mb-0" style="font-size:.8rem;">~@geofenceDistance.ToString("F0")m from the registered location. You may proceed.</p>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="alert alert-danger d-flex align-items-start gap-2 py-2 mb-3">
+                            <i class="bi bi-x-circle-fill flex-shrink-0 mt-1"></i>
+                            <div>
+                                <strong class="d-block" style="font-size:.9rem;">You're outside @geofenceSourceName</strong>
+                                <p class="mb-0" style="font-size:.8rem;">
+                                    You're about @geofenceDistance.ToString("F0")m away — you need to be within @geofenceRadius.ToString("F0")m to time in/out.
+                                    Move closer and retry.
+                                </p>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="info-list text-start mb-3">
+                        <div><span>Coordinates</span><strong>@gpsLat?.ToString("F6"), @gpsLng?.ToString("F6")</strong></div>
+                        @if (gpsAccuracy.HasValue)
+                        {
+                            <div>
+                                <span>Accuracy</span>
+                                <strong class="@(gpsAccuracy.Value > AccuracyWarningThresholdMeters ? "text-warning" : "text-success")">
+                                    &plusmn;@gpsAccuracy.Value.ToString("F0")m
+                                </strong>
+                            </div>
+                        }
+                        <div>
+                            <span>Distance from @geofenceSourceName</span>
+                            <strong class="@(isWithinGeofence ? "text-success" : "text-danger")">@geofenceDistance.ToString("F0")m</strong>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-column flex-sm-row gap-2">
+                        <button class="btn btn-outline-secondary w-100 w-sm-auto" @onclick="BackToPhotoStep">
+                            <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Back
+                        </button>
+                        @if (!isWithinGeofence || (gpsAccuracy.HasValue && gpsAccuracy.Value > AccuracyWarningThresholdMeters))
+                        {
+                            <button class="btn btn-outline-warning w-100 w-sm-auto" @onclick="StartLocating">
+                                <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i> Retry
+                            </button>
+                        }
+                        <button class="btn btn-primary w-100 w-sm-auto ms-sm-auto" @onclick="GoToConfirmStep" disabled="@(!isWithinGeofence)">
+                            Confirm <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                }
+            </div>
+
+            @* ===== Step 3: Confirm & Submit ===== *@
+            <div class="@(currentStep == 3 ? "" : "d-none")">
+
+                @if (!string.IsNullOrEmpty(submitError))
+                {
+                    <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                        <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                        <span>@submitError</span>
+                    </div>
+                }
+
+                <div class="row g-3">
+                    <div class="col-md-5">
+                        <img src="@capturedPhoto" class="rounded border w-100" style="border-radius:8px;border:1px solid var(--bs-border-color);" />
+                    </div>
+                    <div class="col-md-7">
+                        <div class="info-list text-start">
+                            <div><span>Entry</span><strong>@PunchLabel()</strong></div>
+                            <div><span>Date/Time</span><strong>@DateTime.Now.ToString("MMM dd, yyyy - hh:mm tt")</strong></div>
+                            <div>
+                                <span>Location</span>
+                                <strong>
+                                    @gpsLat?.ToString("F6"), @gpsLng?.ToString("F6")
+                                    <span class="text-success">(&plusmn;@geofenceDistance.ToString("F0")m from @geofenceSourceName)</span>
+                                </strong>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-column flex-sm-row gap-2 mt-4">
+                    <button class="btn btn-outline-secondary w-100 w-sm-auto" @onclick="BackToLocationStep" disabled="@submitting">
+                        <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Back
+                    </button>
+                    <button class="btn btn-primary w-100 w-sm-auto ms-sm-auto" @onclick="SubmitAttendance" disabled="@submitting">
+                        @if (submitting)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Saving…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>
+                            <span>Confirm @PunchLabel()</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private const string VideoElementId = "timeInOutVideo";
+    private const string CanvasElementId = "timeInOutCanvas";
+    private const string MapElementId = "timeInOutMap";
+
+    private enum PunchStep { AmIn, AmOut, PmIn, PmOut, Done }
+
+    // ── morning-skip cutoff ─────────────────────────────────────────────
+    // If it's already past this time of day AND the student never timed
+    // in for the morning, we treat the morning shift as not applicable
+    // and skip straight to the Afternoon Time In step. Adjust this to
+    // match your school/company's actual morning cutoff.
+    private static readonly TimeSpan MorningWindowEnd = new TimeSpan(12, 0, 0); // 12:00 NN
+
+    private static bool IsMorningWindowPassed => DateTime.Now.TimeOfDay > MorningWindowEnd;
+
+    // ── load state ──────────────────────────────────────────────────────
+    private bool isLoading = true;
+    private bool studentNotFound;
+    private bool noCompanyAssigned;
+    private StudentProfile? student;
+    private AttendanceRecord? todayRecord;
+    private bool dayIsComplete;
+    private bool _dataLoaded;
+
+    // ── submit result ───────────────────────────────────────────────────
+    private bool submitted;
+    private string lastPunchLabel = string.Empty;
+
+    // ── step control ────────────────────────────────────────────────────
+    private int currentStep = 1;
+
+    // ── camera ──────────────────────────────────────────────────────────
+    private bool cameraStarted;
+    private bool cameraBusy;
+    private bool capturingPhoto;
+    private string? capturedPhoto;
+    private string cameraError = string.Empty;
+
+    // ── gps / map / geofence ───────────────────────────────────────────
+    private bool locatingGps;
+    private double? gpsLat;
+    private double? gpsLng;
+    private double? gpsAccuracy;
+    private const double AccuracyWarningThresholdMeters = 100;
+    private string gpsError = string.Empty;
+    private bool _mapNeedsInit;
+
+    private bool isWithinGeofence;
+    private double geofenceDistance;
+    private double geofenceRadius;
+    private string geofenceSourceName = string.Empty;
+
+    // ── submit ──────────────────────────────────────────────────────────
+    private bool submitting;
+    private string submitError = string.Empty;
+
+    // ── toast ───────────────────────────────────────────────────────────
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_dataLoaded)
+        {
+            _dataLoaded = true;
+            await LoadAsync();
+        }
+
+        if (_mapNeedsInit && gpsLat.HasValue && gpsLng.HasValue)
+        {
+            _mapNeedsInit = false;
+            try
+            {
+                await JS.InvokeVoidAsync("leafletPicker.initReadOnly", MapElementId, gpsLat.Value, gpsLng.Value, 0);
+            }
+            catch (JSException ex)
+            {
+                gpsError = "Map failed to load. Please refresh the page.";
+                Console.WriteLine($"Map JS error: {ex.Message}");
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) { studentNotFound = true; return; }
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            student = await db.StudentProfiles
+                .AsNoTracking()
+                .Include(s => s.Company)
+                .Include(s => s.OjtLocation)
+                .FirstOrDefaultAsync(s => s.UserId == appUser.Id);
+
+            if (student is null) { studentNotFound = true; return; }
+
+            if (student.CompanyId is null)
+            {
+                noCompanyAssigned = true;
+                return;
+            }
+
+            var today = DateTime.Today;
+            todayRecord = await db.AttendanceRecords
+                .AsNoTracking()
+                .FirstOrDefaultAsync(a => a.StudentProfileId == student.Id && a.Date == today);
+
+            dayIsComplete = ComputeDayComplete(todayRecord);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not load attendance data: {ex.Message}", false);
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    // A day counts as complete when the afternoon punches are both done,
+    // AND the morning is either fully done (in + out) or was never
+    // started at all (i.e. auto-skipped because the morning window had
+    // already passed). A morning that was started but never timed out
+    // is NOT considered "skipped" — it still needs attention.
+    private static bool ComputeDayComplete(AttendanceRecord? r)
+    {
+        if (r is null) return false;
+
+        var pmDone = r.PmTimeIn.HasValue && r.PmTimeOut.HasValue;
+        if (!pmDone) return false;
+
+        var amFullyDone = r.AmTimeIn.HasValue && r.AmTimeOut.HasValue;
+        var amNeverStarted = !r.AmTimeIn.HasValue;
+
+        return amFullyDone || amNeverStarted;
+    }
+
+    private PunchStep CurrentPunch()
+    {
+        if (todayRecord is null || todayRecord.AmTimeIn is null)
+        {
+            // No morning time-in recorded yet. If the morning window has
+            // already passed, treat the morning shift as not applicable
+            // for today and jump straight to the afternoon punches.
+            if (IsMorningWindowPassed)
+            {
+                if (todayRecord?.PmTimeIn is null) return PunchStep.PmIn;
+                if (todayRecord.PmTimeOut is null) return PunchStep.PmOut;
+                return PunchStep.Done;
+            }
+
+            return PunchStep.AmIn;
+        }
+
+        if (todayRecord.AmTimeOut is null) return PunchStep.AmOut;
+        if (todayRecord.PmTimeIn is null) return PunchStep.PmIn;
+        if (todayRecord.PmTimeOut is null) return PunchStep.PmOut;
+        return PunchStep.Done;
+    }
+
+    // True when we're about to show Afternoon Time In as the very first
+    // punch of the day because morning was auto-skipped.
+    private bool MorningWasSkipped() =>
+        (todayRecord is null || todayRecord.AmTimeIn is null)
+        && IsMorningWindowPassed
+        && CurrentPunch() == PunchStep.PmIn;
+
+    private string PunchLabel() => CurrentPunch() switch
+    {
+        PunchStep.AmIn => "Morning Time In",
+        PunchStep.AmOut => "Morning Time Out",
+        PunchStep.PmIn => "Afternoon Time In",
+        PunchStep.PmOut => "Afternoon Time Out",
+        _ => "Time In / Time Out"
+    };
+
+    private string PunchIcon() => CurrentPunch() switch
+    {
+        PunchStep.AmIn or PunchStep.PmIn => "bi-box-arrow-in-right",
+        _ => "bi-box-arrow-right"
+    };
+
+    private string StepLabel() => currentStep switch
+    {
+        1 => $"Step 1 — Take your photo for {PunchLabel()}",
+        2 => "Step 2 — Confirm your location",
+        3 => "Step 3 — Confirm & submit",
+        _ => string.Empty
+    };
+
+    private void ContinueToNextPunchReset()
+    {
+        submitted = false;
+        currentStep = 1;
+        capturedPhoto = null;
+        cameraStarted = false;
+        cameraError = string.Empty;
+        gpsLat = null;
+        gpsLng = null;
+        gpsAccuracy = null;
+        gpsError = string.Empty;
+        isWithinGeofence = false;
+        geofenceDistance = 0;
+    }
+
+    private async Task ContinueToNextPunch()
+    {
+        ContinueToNextPunchReset();
+        await LoadAsync();
+    }
+
+    // ── Step 1: camera ──────────────────────────────────────────────────
+    private async Task StartCamera()
+    {
+        cameraError = string.Empty;
+        cameraBusy = true;
+        StateHasChanged();
+
+        try
+        {
+            var ok = await JS.InvokeAsync<bool>("cameraCapture.start", VideoElementId);
+            if (ok)
+                cameraStarted = true;
+            else
+                cameraError = "Unable to access your camera. Please grant camera permission and try again.";
+        }
+        catch (JSException ex)
+        {
+            cameraError = "Camera script failed to load. Please refresh the page and try again.";
+            Console.WriteLine($"Camera JS error: {ex.Message}");
+        }
+        finally
+        {
+            cameraBusy = false;
+        }
+    }
+
+    private async Task CapturePhoto()
+    {
+        capturingPhoto = true;
+        cameraError = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            var dataUrl = await JS.InvokeAsync<string?>("cameraCapture.capture", VideoElementId, CanvasElementId);
+            if (!string.IsNullOrEmpty(dataUrl))
+            {
+                capturedPhoto = dataUrl;
+                cameraStarted = false;
+            }
+            else
+            {
+                cameraError = "Could not capture photo — the camera wasn't ready yet. Please try again.";
+            }
+        }
+        catch (JSException ex)
+        {
+            cameraError = "Could not capture photo. Please try again.";
+            Console.WriteLine($"Capture JS error: {ex.Message}");
+        }
+        finally
+        {
+            capturingPhoto = false;
+        }
+    }
+
+    private void RetakePhoto()
+    {
+        capturedPhoto = null;
+        cameraError = string.Empty;
+    }
+
+    // ── Step 2: location + geofence ────────────────────────────────────
+    private async Task GoToLocationStep()
+    {
+        currentStep = 2;
+        await StartLocating();
+    }
+
+    private async Task StartLocating()
+    {
+        locatingGps = true;
+        gpsError = string.Empty;
+        gpsLat = null;
+        gpsLng = null;
+        gpsAccuracy = null;
+        isWithinGeofence = false;
+        StateHasChanged();
+
+        try
+        {
+            var json = await JS.InvokeAsync<JsonElement>("geolocationHelper.getCurrentPosition");
+            var success = json.GetProperty("success").GetBoolean();
+
+            if (success)
+            {
+                gpsLat = json.GetProperty("lat").GetDouble();
+                gpsLng = json.GetProperty("lng").GetDouble();
+
+                if (json.TryGetProperty("accuracy", out var accProp) && accProp.ValueKind == JsonValueKind.Number)
+                    gpsAccuracy = accProp.GetDouble();
+
+                // Instant geofence check — this IS the auto accept/reject.
+                if (student is not null)
+                {
+                    isWithinGeofence = GeofenceHelper.IsWithinGeofence(
+                        student, gpsLat.Value, gpsLng.Value,
+                        out geofenceDistance, out geofenceSourceName, out geofenceRadius);
+                }
+
+                _mapNeedsInit = true;
+            }
+            else
+            {
+                gpsError = json.TryGetProperty("error", out var err)
+                    ? err.GetString() ?? "Unable to get your location."
+                    : "Unable to get your location.";
+            }
+        }
+        catch (JSException ex)
+        {
+            gpsError = "Location script failed to load. Please refresh the page and try again.";
+            Console.WriteLine($"Geolocation JS error: {ex.Message}");
+        }
+
+        locatingGps = false;
+    }
+
+    private void BackToPhotoStep() => currentStep = 1;
+    private void GoToConfirmStep() => currentStep = 3;
+    private void BackToLocationStep() => currentStep = 2;
+
+    // ── Step 3: submit ──────────────────────────────────────────────────
+    private async Task SubmitAttendance()
+    {
+        if (student is null || capturedPhoto is null || gpsLat is null || gpsLng is null || !isWithinGeofence)
+        {
+            submitError = "Missing photo, location, or you're outside the allowed area. Please go back and try again.";
+            return;
+        }
+
+        submitting = true;
+        submitError = string.Empty;
+
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var imageBase64 = ExtractBase64(capturedPhoto);
+            var now = DateTime.Now;
+            var punch = CurrentPunch();
+
+            AttendanceRecord record;
+            if (todayRecord is null)
+            {
+                record = new AttendanceRecord { StudentProfileId = student.Id, Date = DateTime.Today };
+                db.AttendanceRecords.Add(record);
+            }
+            else
+            {
+                record = await db.AttendanceRecords.FirstAsync(a => a.Id == todayRecord.Id);
+            }
+
+            switch (punch)
+            {
+                case PunchStep.AmIn:
+                    record.AmTimeIn = now;
+                    record.AmTimeInImageBase64 = imageBase64;
+                    record.AmTimeInImageType = "image/jpeg";
+                    record.AmTimeInLatitude = gpsLat;
+                    record.AmTimeInLongitude = gpsLng;
+                    lastPunchLabel = "Morning Time In";
+                    break;
+                case PunchStep.AmOut:
+                    record.AmTimeOut = now;
+                    record.AmTimeOutImageBase64 = imageBase64;
+                    record.AmTimeOutImageType = "image/jpeg";
+                    record.AmTimeOutLatitude = gpsLat;
+                    record.AmTimeOutLongitude = gpsLng;
+                    lastPunchLabel = "Morning Time Out";
+                    break;
+                case PunchStep.PmIn:
+                    record.PmTimeIn = now;
+                    record.PmTimeInImageBase64 = imageBase64;
+                    record.PmTimeInImageType = "image/jpeg";
+                    record.PmTimeInLatitude = gpsLat;
+                    record.PmTimeInLongitude = gpsLng;
+                    lastPunchLabel = "Afternoon Time In";
+                    break;
+                case PunchStep.PmOut:
+                    record.PmTimeOut = now;
+                    record.PmTimeOutImageBase64 = imageBase64;
+                    record.PmTimeOutImageType = "image/jpeg";
+                    record.PmTimeOutLatitude = gpsLat;
+                    record.PmTimeOutLongitude = gpsLng;
+                    lastPunchLabel = "Afternoon Time Out";
+                    break;
+                default:
+                    submitError = "Today's attendance is already complete.";
+                    return;
+            }
+
+            record.TotalHours = ComputeTotalHours(record);
+            record.UpdatedAt = DateTime.UtcNow;
+
+            await db.SaveChangesAsync();
+
+            // Hours are "official" as soon as a punch is saved, since every
+            // saved punch already passed the geofence check — no separate
+            // supervisor approval step exists for this anymore.
+            await RecalculateHoursAsync(db, student.Id);
+
+            todayRecord = record;
+            dayIsComplete = ComputeDayComplete(record);
+            submitted = true;
+        }
+        catch (Exception ex)
+        {
+            submitError = $"Something went wrong while saving: {ex.Message}";
+        }
+        finally
+        {
+            submitting = false;
+        }
+    }
+
+    private static double ComputeTotalHours(AttendanceRecord r)
+    {
+        double total = 0;
+        if (r.AmTimeIn.HasValue && r.AmTimeOut.HasValue && r.AmTimeOut > r.AmTimeIn)
+            total += (r.AmTimeOut.Value - r.AmTimeIn.Value).TotalHours;
+        if (r.PmTimeIn.HasValue && r.PmTimeOut.HasValue && r.PmTimeOut > r.PmTimeIn)
+            total += (r.PmTimeOut.Value - r.PmTimeIn.Value).TotalHours;
+        return Math.Round(total, 2);
+    }
+
+    private static async Task RecalculateHoursAsync(AppDbContext db, int studentProfileId)
+    {
+        var totalHours = await db.AttendanceRecords
+            .Where(a => a.StudentProfileId == studentProfileId)
+            .SumAsync(a => a.TotalHours);
+
+        var student = await db.StudentProfiles.FindAsync(studentProfileId);
+        if (student is null) return;
+
+        student.HoursCompleted = (int)Math.Round(totalHours);
+
+        if (student.OjtStatus != "Completed" &&
+            student.HoursRequired > 0 &&
+            student.HoursCompleted >= student.HoursRequired)
+        {
+            student.OjtStatus = "Completed";
+            student.OjtEndDate = DateTime.Today;
+        }
+
+        await db.SaveChangesAsync();
+    }
+
+    private static string ExtractBase64(string dataUrl)
+    {
+        var commaIndex = dataUrl.IndexOf(',');
+        return commaIndex >= 0 ? dataUrl[(commaIndex + 1)..] : dataUrl;
+    }
+
+    // ── toast ───────────────────────────────────────────────────────────
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _toastTimer?.Dispose();
+        try
+        {
+            await JS.InvokeVoidAsync("cameraCapture.stop", VideoElementId);
+            await JS.InvokeVoidAsync("leafletPicker.destroy", MapElementId);
+        }
+        catch
+        {
+            // Circuit may already be gone during disposal — safe to ignore.
+        }
+    }
+}

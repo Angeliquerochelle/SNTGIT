@@ -1,0 +1,386 @@
+﻿@layout SupervisorLayout
+@page "/supervisor/reports"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Supervisor")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Reports | SNAP TRACK</PageTitle>
+
+<!-- Generate report modal -->
+@if (showGenerateModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title mb-0">Generate Report</h5>
+                    <button type="button" class="btn-close" @onclick="CloseGenerateModal" disabled="@isSaving"></button>
+                </div>
+                <div class="modal-body pt-2">
+                    @if (!string.IsNullOrEmpty(genError))
+                    {
+                        <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                            <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                            <span>@genError</span>
+                        </div>
+                    }
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label class="form-label" for="genStudent">Student <span class="text-danger">*</span></label>
+                            <select class="form-select @(genValidated && string.IsNullOrEmpty(genForm.StudentId) ? "is-invalid" : "")"
+                                    id="genStudent" @bind="genForm.StudentId" disabled="@isSaving">
+                                <option value="">— Select student —</option>
+                                @foreach (var s in students)
+                                {
+                                    <option value="@s.Id">@s.FirstName @s.LastName (@s.StudentNo)</option>
+                                }
+                            </select>
+                            <div class="invalid-feedback">Please select a student.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="genType">Report Type</label>
+                            <select class="form-select" id="genType" @bind="genForm.ReportType" disabled="@isSaving">
+                                <option value="Daily">Daily</option>
+                                <option value="Weekly">Weekly</option>
+                                <option value="Monthly">Monthly</option>
+                                <option value="Final">Final</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label" for="genStart">Period Start <span class="text-danger">*</span></label>
+                            <input class="form-control @(genValidated && genForm.PeriodStart is null ? "is-invalid" : "")"
+                                   id="genStart" type="date" @bind="genForm.PeriodStart" disabled="@isSaving" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label" for="genEnd">Period End <span class="text-danger">*</span></label>
+                            <input class="form-control @(genValidated && genForm.PeriodEnd is null ? "is-invalid" : "")"
+                                   id="genEnd" type="date" @bind="genForm.PeriodEnd" disabled="@isSaving" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="genAbsent">Total Absent Days</label>
+                            <input class="form-control" id="genAbsent" type="number" min="0" @bind="genForm.TotalAbsentDays" disabled="@isSaving" />
+                            <p class="text-muted mb-0 mt-1" style="font-size:.7rem;">
+                                Not auto-calculated — enter manually based on the student's schedule.
+                            </p>
+                        </div>
+                    </div>
+                    @if (genPreview is not null)
+                    {
+                        <div class="alert alert-info d-flex align-items-start gap-2 py-2 mt-3 mb-0">
+                            <i class="bi bi-calculator flex-shrink-0 mt-1"></i>
+                            <span class="small">
+                                Based on recorded attendance in this range:
+                                <strong>@genPreview.Value.hours.ToString("0.0")</strong> hours across
+                                <strong>@genPreview.Value.days</strong> present day(s).
+                            </span>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button class="btn btn-outline-secondary" @onclick="CloseGenerateModal" disabled="@isSaving">Cancel</button>
+                    <button class="btn btn-primary" @onclick="HandleGenerate" disabled="@isSaving">
+                        @if (isSaving)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2"></span>
+                            <span>Generating…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-file-earmark-plus me-1"></i>
+                            <span>Generate</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-file-earmark-bar-graph" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">OJT Monitoring</p>
+                <h1 class="h3 mb-1">Reports</h1>
+                <p class="text-muted mb-0">Attendance and hours reports for students at your company.</p>
+            </div>
+        </div>
+        <div class="heading-actions">
+            <button class="btn btn-primary btn-sm" @onclick="OpenGenerateModal">
+                <i class="bi bi-file-earmark-plus" aria-hidden="true"></i> Generate Report
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>Generated Reports</span>
+                </h2>
+                <p class="text-muted mb-0">@allReports.Count report(s) on record.</p>
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading reports…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (allReports.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-file-earmark-x d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">No reports have been generated yet.</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Student</th>
+                            <th>Type</th>
+                            <th>Period</th>
+                            <th>Hours Rendered</th>
+                            <th>Present</th>
+                            <th>Absent</th>
+                            <th>Generated</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in allReports)
+                        {
+                            <tr>
+                                <td>
+                                    <p class="fw-semibold mb-0 small">@r.Student?.FirstName @r.Student?.LastName</p>
+                                    <p class="text-muted mb-0" style="font-size:.75rem;">@r.Student?.StudentNo</p>
+                                </td>
+                                <td><span class="badge text-bg-secondary">@r.ReportType</span></td>
+                                <td class="small">@r.Period</td>
+                                <td class="small">@r.TotalHoursRendered.ToString("0.0")</td>
+                                <td class="small">@r.TotalPresentDays</td>
+                                <td class="small">@r.TotalAbsentDays</td>
+                                <td class="small">@r.DateCreated.ToLocalTime().ToString("MMM d, yyyy")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<Report> allReports = [];
+    private List<StudentProfile> students = [];
+    private int? companyId;
+    private bool isLoading = true;
+    private string loadError = string.Empty;
+
+    private bool showGenerateModal;
+    private bool isSaving;
+    private bool genValidated;
+    private string genError = string.Empty;
+    private GenerateForm genForm = new();
+    private (double hours, int days)? genPreview;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        loadError = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            companyId = await db.SupervisorProfiles
+                .AsNoTracking()
+                .Where(s => s.UserId == appUser.Id)
+                .Select(s => s.CompanyId)
+                .FirstOrDefaultAsync();
+
+            if (companyId.HasValue)
+            {
+                students = await db.StudentProfiles
+                    .AsNoTracking()
+                    .Where(s => s.CompanyId == companyId)
+                    .OrderBy(s => s.LastName)
+                    .Select(s => new StudentProfile { Id = s.Id, FirstName = s.FirstName, LastName = s.LastName, StudentNo = s.StudentNo })
+                    .ToListAsync();
+
+                var studentIds = students.Select(s => s.Id).ToList();
+
+                allReports = await db.Reports
+                    .AsNoTracking()
+                    .Include(r => r.Student)
+                    .Where(r => studentIds.Contains(r.StudentProfileId))
+                    .OrderByDescending(r => r.DateCreated)
+                    .ToListAsync();
+            }
+            else
+            {
+                students = [];
+                allReports = [];
+            }
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Could not load reports: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenGenerateModal()
+    {
+        genForm = new GenerateForm();
+        genError = string.Empty;
+        genValidated = false;
+        genPreview = null;
+        showGenerateModal = true;
+    }
+
+    private void CloseGenerateModal() => showGenerateModal = false;
+
+    private async Task HandleGenerate()
+    {
+        genValidated = true;
+        genError = string.Empty;
+
+        if (string.IsNullOrEmpty(genForm.StudentId) || genForm.PeriodStart is null || genForm.PeriodEnd is null)
+            return;
+
+        if (!int.TryParse(genForm.StudentId, out var studentId)) return;
+        if (genForm.PeriodEnd < genForm.PeriodStart)
+        {
+            genError = "Period end must be on or after the period start.";
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) { genError = "Could not find your account."; return; }
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            var start = genForm.PeriodStart.Value.Date;
+            var end = genForm.PeriodEnd.Value.Date;
+
+            // Every saved punch already passed the geofence check at capture
+            // time, so there is no separate "Approved" status to filter by.
+            var records = await db.AttendanceRecords
+                .AsNoTracking()
+                .Where(a => a.StudentProfileId == studentId
+                            && a.Date >= start && a.Date <= end)
+                .ToListAsync();
+
+            var totalHours = records.Sum(a => a.TotalHours);
+            var presentDays = records.Select(a => a.Date.Date).Distinct().Count();
+
+            var report = new Report
+            {
+                StudentProfileId = studentId,
+                GeneratedByUserId = appUser.Id,
+                TotalHoursRendered = totalHours,
+                TotalPresentDays = presentDays,
+                TotalAbsentDays = genForm.TotalAbsentDays,
+                ReportType = genForm.ReportType,
+                Period = $"{start:MMM d} – {end:MMM d, yyyy}",
+                DateCreated = DateTime.UtcNow
+            };
+
+            db.Reports.Add(report);
+            await db.SaveChangesAsync();
+
+            showGenerateModal = false;
+            ShowToast("Report generated successfully.", true);
+            await LoadAsync();
+        }
+        catch (Exception ex) { genError = $"Could not generate report: {ex.Message}"; }
+        finally { isSaving = false; }
+    }
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+
+    private class GenerateForm
+    {
+        public string StudentId { get; set; } = string.Empty;
+        public string ReportType { get; set; } = "Monthly";
+        public DateTime? PeriodStart { get; set; }
+        public DateTime? PeriodEnd { get; set; }
+        public int TotalAbsentDays { get; set; }
+    }
+}

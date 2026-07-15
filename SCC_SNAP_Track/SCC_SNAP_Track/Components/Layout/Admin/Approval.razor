@@ -1,0 +1,521 @@
+﻿@layout AdminLayout
+@page "/admin/approvals"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>Approvals | SNAP TRACK</PageTitle>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     REVIEW MODAL
+════════════════════════════════════════════════════════════════ -->
+@if (selected is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+
+                <div class="modal-header border-0 pb-0">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="page-icon" style="width:36px;height:36px;font-size:1rem;">
+                            <i class="bi @TypeIcon(selected.Type)" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <p class="eyebrow mb-0" style="font-size:.7rem;">Approvals</p>
+                            <h5 class="modal-title mb-0">Review @selected.Type Request</h5>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="CloseModal" aria-label="Close" disabled="@isSaving"></button>
+                </div>
+
+                <div class="modal-body pt-3">
+                    @if (!string.IsNullOrEmpty(modalError))
+                    {
+                        <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                            <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                            <span>@modalError</span>
+                        </div>
+                    }
+
+                    <!-- Requester summary -->
+                    <div class="d-flex align-items-center gap-3 mb-4 p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                        <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white flex-shrink-0"
+                             style="width:48px;height:48px;background:#1a2347;font-size:1rem;">
+                            @GetInitials(selected.Student?.FirstName ?? "?", selected.Student?.LastName ?? "?")
+                        </div>
+                        <div class="flex-grow-1">
+                            <p class="fw-semibold mb-0">@(selected.Student is null ? "Unknown Student" : $"{selected.Student.FirstName} {selected.Student.LastName}")</p>
+                            <p class="text-muted mb-0 small">
+                                @(selected.Student?.StudentNo ?? "—") · @(selected.Student?.Company?.CompanyName ?? "No company assigned")
+                            </p>
+                        </div>
+                        <span class="badge @StatusBadge(selected.Status)">@selected.Status</span>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <p class="text-muted small mb-1">Request Type</p>
+                            <p class="fw-semibold mb-0"><i class="bi @TypeIcon(selected.Type) me-1"></i>@selected.Type</p>
+                        </div>
+                        <div class="col-md-6">
+                            <p class="text-muted small mb-1">Requested</p>
+                            <p class="fw-semibold mb-0">@selected.RequestedAt.ToLocalTime().ToString("MMM d, yyyy · h:mm tt")</p>
+                        </div>
+
+                        @if (selected.AttendanceRecord is not null)
+                        {
+                            <div class="col-12"><hr class="my-1" /></div>
+                            <div class="col-md-4">
+                                <p class="text-muted small mb-1">Date</p>
+                                <p class="fw-semibold mb-0">@selected.AttendanceRecord.Date.ToString("MMM d, yyyy")</p>
+                            </div>
+                            <div class="col-md-4">
+                                <p class="text-muted small mb-1">AM In / Out</p>
+                                <p class="fw-semibold mb-0">
+                                    @(selected.AttendanceRecord.AmTimeIn?.ToString("h:mm tt") ?? "—")
+                                    /
+                                    @(selected.AttendanceRecord.AmTimeOut?.ToString("h:mm tt") ?? "—")
+                                </p>
+                            </div>
+                            <div class="col-md-4">
+                                <p class="text-muted small mb-1">PM In / Out</p>
+                                <p class="fw-semibold mb-0">
+                                    @(selected.AttendanceRecord.PmTimeIn?.ToString("h:mm tt") ?? "—")
+                                    /
+                                    @(selected.AttendanceRecord.PmTimeOut?.ToString("h:mm tt") ?? "—")
+                                </p>
+                            </div>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(selected.Notes))
+                        {
+                            <div class="col-12"><hr class="my-1" /></div>
+                            <div class="col-12">
+                                <p class="text-muted small mb-1">Notes from requester</p>
+                                <p class="mb-0">@selected.Notes</p>
+                            </div>
+                        }
+                    </div>
+
+                    @if (selected.Status == "Pending")
+                    {
+                        <hr class="my-3" />
+                        <label class="form-label" for="rejectionReason">Rejection Reason <span class="text-muted fw-normal">(required if rejecting)</span></label>
+                        <textarea class="form-control" id="rejectionReason" rows="2" @bind="rejectionReason" disabled="@isSaving"
+                                  placeholder="e.g. Time-out missing, please resubmit with complete logs."></textarea>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(selected.RejectionReason))
+                    {
+                        <hr class="my-3" />
+                        <div class="alert alert-danger py-2 mb-0">
+                            <p class="fw-semibold mb-1 small"><i class="bi bi-x-circle me-1"></i>Rejection Reason</p>
+                            <p class="mb-0 small">@selected.RejectionReason</p>
+                        </div>
+                    }
+
+                    @if (selected.Status != "Pending" && selected.ReviewedAt.HasValue)
+                    {
+                        <p class="text-muted small mb-0 mt-3">
+                            <i class="bi bi-clock-history me-1"></i>
+                            Reviewed @selected.ReviewedAt.Value.ToLocalTime().ToString("MMM d, yyyy · h:mm tt")
+                        </p>
+                    }
+                </div>
+
+                <div class="modal-footer border-0 pt-0">
+                    <button class="btn btn-outline-secondary" @onclick="CloseModal" disabled="@isSaving">Close</button>
+                    @if (selected.Status == "Pending")
+                    {
+                        <button class="btn btn-outline-danger" @onclick="() => HandleDecision(false)" disabled="@isSaving">
+                            @if (isSaving && pendingDecisionIsReject)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            }
+                            else
+                            {
+                                <i class="bi bi-x-lg me-1"></i>
+                            }
+                            Reject
+                        </button>
+                        <button class="btn btn-primary" @onclick="() => HandleDecision(true)" disabled="@isSaving">
+                            @if (isSaving && !pendingDecisionIsReject)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                <span>Approving…</span>
+                            }
+                            else
+                            {
+                                <i class="bi bi-check2-circle me-1"></i>
+                                <span>Approve</span>
+                            }
+                        </button>
+                    }
+                </div>
+
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     MAIN PAGE
+════════════════════════════════════════════════════════════════ -->
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-check2-square" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Workflow</p>
+                <h1 class="h3 mb-1">Approvals</h1>
+                <p class="text-muted mb-0">Review and act on pending attendance, DTR, and deployment requests.</p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2">
+            <input class="form-control form-control-sm" style="max-width:220px;"
+                   type="search" placeholder="Search student…"
+                   value="@searchTerm" @oninput="OnSearchChanged" />
+            <select class="form-select form-select-sm" style="max-width:140px;" @bind="statusFilter" @bind:after="ApplyFilters">
+                <option value="">All Statuses</option>
+                <option value="Pending">Pending</option>
+                <option value="Approved">Approved</option>
+                <option value="Rejected">Rejected</option>
+            </select>
+            <select class="form-select form-select-sm" style="max-width:150px;" @bind="typeFilter" @bind:after="ApplyFilters">
+                <option value="">All Types</option>
+                <option value="Attendance">Attendance</option>
+                <option value="DTR">DTR</option>
+                <option value="Deployment">Deployment</option>
+            </select>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <!-- ── Summary tiles ──────────────────────────────────────────── -->
+    <div class="row g-3 mt-1">
+        <div class="col-6 col-lg-3">
+            <div class="panel p-3">
+                <p class="text-muted small mb-1">Pending</p>
+                <h3 class="h4 mb-0">@items.Count(i => i.Status == "Pending")</h3>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="panel p-3">
+                <p class="text-muted small mb-1">Approved</p>
+                <h3 class="h4 mb-0">@items.Count(i => i.Status == "Approved")</h3>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="panel p-3">
+                <p class="text-muted small mb-1">Rejected</p>
+                <h3 class="h4 mb-0">@items.Count(i => i.Status == "Rejected")</h3>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="panel p-3">
+                <p class="text-muted small mb-1">Total Requests</p>
+                <h3 class="h4 mb-0">@items.Count</h3>
+            </div>
+        </div>
+    </div>
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>All Requests</span>
+                </h2>
+                <p class="text-muted mb-0">@filtered.Count of @items.Count requests.</p>
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading approval requests…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (filtered.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-check2-square d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">@(items.Count == 0 ? "No approval requests yet." : "No requests match your filters.")</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Student</th>
+                            <th scope="col">Type</th>
+                            <th scope="col">Requested</th>
+                            <th scope="col">Status</th>
+                            <th scope="col" class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in pagedItems)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white flex-shrink-0"
+                                             style="width:36px;height:36px;background:#1a2347;font-size:.75rem;">
+                                            @GetInitials(item.Student?.FirstName ?? "?", item.Student?.LastName ?? "?")
+                                        </div>
+                                        <div>
+                                            <p class="fw-semibold mb-0 small">@(item.Student is null ? "Unknown Student" : $"{item.Student.FirstName} {item.Student.LastName}")</p>
+                                            <p class="text-muted mb-0" style="font-size:.75rem;">@(item.Student?.StudentNo ?? "—")</p>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td class="small"><i class="bi @TypeIcon(item.Type) me-1"></i>@item.Type</td>
+                                <td class="small">@item.RequestedAt.ToLocalTime().ToString("MMM d, yyyy")</td>
+                                <td>
+                                    <span class="badge @StatusBadge(item.Status)">@item.Status</span>
+                                </td>
+                                <td class="text-end">
+                                    <button class="btn btn-light btn-sm" @onclick="() => OpenReview(item)" title="Review">
+                                        <i class="bi bi-eye me-1"></i> Review
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3">
+                    <p class="text-muted small mb-0">
+                        Showing @(filtered.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, filtered.Count)
+                        of @filtered.Count requests
+                    </p>
+                    <nav aria-label="Approvals pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pageNum = p;
+                                <li class="page-item @(pageNum == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pageNum)" @onclick:preventDefault="true">@pageNum</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<ApprovalRequest> items = [];
+    private List<ApprovalRequest> filtered = [];
+    private ApprovalRequest? selected;
+    private string rejectionReason = string.Empty;
+    private bool pendingDecisionIsReject;
+
+    private string searchTerm = string.Empty;
+    private string statusFilter = string.Empty;
+    private string typeFilter = string.Empty;
+
+    private bool isLoading = true;
+    private bool isSaving;
+    private string loadError = string.Empty;
+    private string modalError = string.Empty;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    private const int pageSize = 10;
+    private int currentPage = 1;
+    private List<ApprovalRequest> pagedItems = [];
+    private int totalPages => (int)Math.Ceiling(filtered.Count / (double)pageSize);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true; loadError = string.Empty; StateHasChanged();
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            items = await db.ApprovalRequests
+                .AsNoTracking()
+                .Include(a => a.Student).ThenInclude(s => s!.Company)
+                .Include(a => a.AttendanceRecord)
+                .OrderByDescending(a => a.RequestedAt)
+                .ToListAsync();
+            ApplyFilters();
+        }
+        catch (Exception ex) { loadError = $"Could not load approval requests: {ex.Message}"; }
+        finally { isLoading = false; StateHasChanged(); }
+    }
+
+    private void OnSearchChanged(ChangeEventArgs e)
+    {
+        searchTerm = e.Value?.ToString() ?? string.Empty;
+        ApplyFilters();
+    }
+
+    private void ApplyFilters()
+    {
+        currentPage = 1;
+        IEnumerable<ApprovalRequest> query = items;
+
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var t = searchTerm.Trim();
+            query = query.Where(i =>
+                (i.Student != null && (
+                    i.Student.FirstName.Contains(t, StringComparison.OrdinalIgnoreCase) ||
+                    i.Student.LastName.Contains(t, StringComparison.OrdinalIgnoreCase) ||
+                    i.Student.StudentNo.Contains(t, StringComparison.OrdinalIgnoreCase))));
+        }
+        if (!string.IsNullOrWhiteSpace(statusFilter))
+            query = query.Where(i => i.Status == statusFilter);
+        if (!string.IsNullOrWhiteSpace(typeFilter))
+            query = query.Where(i => i.Type == typeFilter);
+
+        filtered = query.ToList();
+        ApplyPaging();
+    }
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedItems = filtered.Skip((currentPage - 1) * pageSize).Take(pageSize).ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    private void OpenReview(ApprovalRequest item)
+    {
+        selected = item;
+        rejectionReason = string.Empty;
+        modalError = string.Empty;
+    }
+
+    private void CloseModal()
+    {
+        selected = null;
+        rejectionReason = string.Empty;
+        modalError = string.Empty;
+    }
+
+    private async Task HandleDecision(bool approve)
+    {
+        if (selected is null) return;
+        modalError = string.Empty;
+
+        if (!approve && string.IsNullOrWhiteSpace(rejectionReason))
+        {
+            modalError = "Please provide a rejection reason before rejecting this request.";
+            return;
+        }
+
+        pendingDecisionIsReject = !approve;
+        isSaving = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.ApprovalRequests.FindAsync(selected.Id);
+            if (record is null) { modalError = "Request not found. It may have already been reviewed."; return; }
+
+            record.Status = approve ? "Approved" : "Rejected";
+            record.RejectionReason = approve ? null : rejectionReason.Trim();
+            record.ReviewedAt = DateTime.UtcNow;
+            // record.ReviewedByUserId = currentAdminUserId; // wire up once admin identity is available here
+
+            await db.SaveChangesAsync();
+
+            var studentName = selected.Student is null ? "The student" : $"{selected.Student.FirstName} {selected.Student.LastName}";
+            ShowToast(approve
+                ? $"{selected.Type} request for {studentName} approved."
+                : $"{selected.Type} request for {studentName} rejected.", approve);
+
+            CloseModal();
+            await LoadAsync();
+        }
+        catch (Exception ex) { modalError = $"Could not save decision: {ex.Message}"; }
+        finally { isSaving = false; }
+    }
+
+    private static string GetInitials(string first, string last)
+        => $"{(first.Length > 0 ? first[0] : ' ')}{(last.Length > 0 ? last[0] : ' ')}".ToUpper().Trim();
+
+    private static string TypeIcon(string type) => type switch
+    {
+        "Attendance" => "bi-calendar-check",
+        "DTR" => "bi-clock-history",
+        "Deployment" => "bi-geo-alt",
+        _ => "bi-file-earmark-text"
+    };
+
+    private static string StatusBadge(string status) => status switch
+    {
+        "Approved" => "text-bg-success",
+        "Rejected" => "text-bg-danger",
+        "Pending" => "text-bg-warning",
+        _ => "text-bg-secondary"
+    };
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) => { toastMessage = string.Empty; _toastTimer?.Dispose(); InvokeAsync(StateHasChanged); };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+}

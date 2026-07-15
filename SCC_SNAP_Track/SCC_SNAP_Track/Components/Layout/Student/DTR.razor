@@ -1,0 +1,322 @@
+﻿@layout StudentLayout
+@page "/student/dtr"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@using SCC_SNAP_Track.Services
+@attribute [Authorize(Roles = "Student")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject DtrPdfService DtrPdf
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>Daily Time Record | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-calendar-check" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Attendance</p>
+                <h1 class="h3 mb-1">Daily Time Record</h1>
+                <p class="text-muted mb-0">Review your attendance for the month and generate your DTR.</p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2">
+            <select class="form-select form-select-sm" style="max-width:140px;" @bind="selectedMonth" @bind:after="LoadAsync">
+                @for (int m = 1; m <= 12; m++)
+                {
+                    var mCopy = m;
+                    <option value="@mCopy">@System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(mCopy)</option>
+                }
+            </select>
+            <select class="form-select form-select-sm" style="max-width:110px;" @bind="selectedYear" @bind:after="LoadAsync">
+                @for (int y = DateTime.Today.Year; y >= DateTime.Today.Year - 3; y--)
+                {
+                    var yCopy = y;
+                    <option value="@yCopy">@yCopy</option>
+                }
+            </select>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mb-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <section class="panel">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>@System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(selectedMonth) @selectedYear</span>
+                </h2>
+                <p class="text-muted mb-0">
+                    @if (isLoading)
+                    {
+                        <span>Loading…</span>
+                    }
+                    else
+                    {
+                        <span>@records.Count @(records.Count == 1 ? "day" : "days") recorded this month.</span>
+                        @if (existingDtr is not null)
+                        {
+                            <span>
+                                &middot; DTR generated on @existingDtr.CreatedAt.ToLocalTime().ToString("MMM d, yyyy") &middot;
+                                <span class="badge @GetStatusBadge(existingDtr.Status)">@existingDtr.Status</span>
+                            </span>
+                        }
+                    }
+                </p>
+            </div>
+            <button class="btn btn-primary btn-sm" @onclick="GenerateAndDownload" disabled="@(isLoading || generating || records.Count == 0)">
+                @if (generating)
+                {
+                    <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                    <span>Generating…</span>
+                }
+                else
+                {
+                    <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>
+                    <span>Generate &amp; Download DTR</span>
+                }
+            </button>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading attendance…
+            </div>
+        }
+        else if (records.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-calendar-x d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">No attendance records for this month yet.</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0 text-center">
+                    <thead>
+                        <tr>
+                            <th class="text-start">Date</th>
+                            <th class="text-start">Day</th>
+                            <th>AM Arrival</th>
+                            <th>AM Departure</th>
+                            <th>PM Arrival</th>
+                            <th>PM Departure</th>
+                            <th>Hours</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in records)
+                        {
+                            <tr>
+                                <td class="text-start">@r.Date.ToString("MMM d, yyyy")</td>
+                                <td class="text-start">@r.Date.ToString("dddd")</td>
+                                <td>@(r.AmTimeIn?.ToString("h:mm tt") ?? "—")</td>
+                                <td>@(r.AmTimeOut?.ToString("h:mm tt") ?? "—")</td>
+                                <td>@(r.PmTimeIn?.ToString("h:mm tt") ?? "—")</td>
+                                <td>@(r.PmTimeOut?.ToString("h:mm tt") ?? "—")</td>
+                                <td>@r.TotalHours.ToString("0.##")</td>
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr class="fw-bold">
+                            <td colspan="6" class="text-end">Grand Total</td>
+                            <td>@records.Sum(r => r.TotalHours).ToString("0.##") hrs</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private StudentProfile? student;
+    private int selectedMonth = DateTime.Today.Month;
+    private int selectedYear = DateTime.Today.Year;
+    private List<AttendanceRecord> records = [];
+    private DailyTimeRecord? existingDtr;
+
+    private bool isLoading = true;
+    private bool generating;
+    private bool _dataLoaded;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_dataLoaded)
+        {
+            _dataLoaded = true;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            student ??= await db.StudentProfiles.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.UserId == appUser.Id);
+
+            if (student is null) return;
+
+            var periodStart = new DateTime(selectedYear, selectedMonth, 1);
+            var periodEnd = periodStart.AddMonths(1).AddDays(-1);
+
+            // Any day with at least one punch shows up — matches the paper
+            // DTR, which still shows partial/half days rather than hiding them.
+            records = await db.AttendanceRecords
+                .AsNoTracking()
+                .Where(a => a.StudentProfileId == student.Id
+                    && a.Date >= periodStart && a.Date <= periodEnd
+                    && (a.AmTimeIn != null || a.PmTimeIn != null))
+                .OrderBy(a => a.Date)
+                .ToListAsync();
+
+            existingDtr = await db.DailyTimeRecords
+                .AsNoTracking()
+                .FirstOrDefaultAsync(d => d.StudentProfileId == student.Id
+                    && d.PeriodStart == periodStart && d.PeriodEnd == periodEnd);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not load attendance: {ex.Message}", false);
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task GenerateAndDownload()
+    {
+        if (student is null || records.Count == 0) return;
+
+        generating = true;
+        StateHasChanged();
+
+        try
+        {
+            var appUser = (await AuthStateProvider.GetAuthenticationStateAsync()).User;
+            var userId = appUser.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? string.Empty;
+
+            var periodStart = new DateTime(selectedYear, selectedMonth, 1);
+            var periodEnd = periodStart.AddMonths(1).AddDays(-1);
+            var totalHours = records.Sum(r => r.TotalHours);
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            var dtr = await db.DailyTimeRecords.FirstOrDefaultAsync(d =>
+                d.StudentProfileId == student.Id && d.PeriodStart == periodStart && d.PeriodEnd == periodEnd);
+
+            if (dtr is null)
+            {
+                dtr = new DailyTimeRecord
+                {
+                    StudentProfileId = student.Id,
+                    PeriodStart = periodStart,
+                    PeriodEnd = periodEnd,
+                    Status = "Submitted",
+                    GeneratedByUserId = userId
+                };
+                db.DailyTimeRecords.Add(dtr);
+            }
+            else
+            {
+                dtr.Status = "Submitted";
+                dtr.GeneratedByUserId = userId;
+            }
+
+            dtr.TotalHours = totalHours;
+            await db.SaveChangesAsync();
+
+            var idsInPeriod = records.Select(r => r.Id).ToList();
+            var trackedRecords = await db.AttendanceRecords
+                .Where(a => idsInPeriod.Contains(a.Id))
+                .ToListAsync();
+            foreach (var r in trackedRecords)
+                r.DailyTimeRecordId = dtr.Id;
+            await db.SaveChangesAsync();
+
+            existingDtr = dtr;
+
+            var pdfBytes = DtrPdf.GeneratePdf(student, periodStart, periodEnd, records, totalHours);
+            var fileName = $"DTR_{student.LastName}_{periodStart:MMMM yyyy}.pdf".Replace(" ", "_");
+
+            using var stream = new MemoryStream(pdfBytes);
+            using var streamRef = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("downloadFileFromStream", fileName, streamRef);
+
+            ShowToast("DTR generated and sent for supervisor approval.", true);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not generate DTR: {ex.Message}", false);
+        }
+        finally
+        {
+            generating = false;
+            StateHasChanged();
+        }
+    }
+
+    private static string GetStatusBadge(string status) => status switch
+    {
+        "Approved" => "text-bg-success",
+        "Submitted" => "text-bg-primary",
+        "Pending" => "text-bg-warning",
+        "Rejected" => "text-bg-danger",
+        _ => "text-bg-secondary"
+    };
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+}

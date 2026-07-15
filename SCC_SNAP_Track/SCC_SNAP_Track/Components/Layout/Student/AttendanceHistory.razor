@@ -1,0 +1,573 @@
+﻿@layout StudentLayout
+@page "/student/attendance-history"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@using SCC_SNAP_Track.Services
+@attribute [Authorize(Roles = "Student")]
+@inject AttendanceHistoryPdfService AttendanceHistoryPdf
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>Attendance History | SNAP TRACK</PageTitle>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     DETAILS MODAL
+════════════════════════════════════════════════════════════════ -->
+@if (selected is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+
+                <div class="modal-header border-0 pb-0">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="page-icon" style="width:36px;height:36px;font-size:1rem;">
+                            <i class="bi bi-calendar-check" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <p class="eyebrow mb-0" style="font-size:.7rem;">Attendance History</p>
+                            <h5 class="modal-title mb-0">@selected.Date.ToString("MMMM d, yyyy")</h5>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="CloseModal" aria-label="Close"></button>
+                </div>
+
+                <div class="modal-body pt-3">
+
+                    <div class="d-flex align-items-center justify-content-between mb-3 p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                        <div>
+                            <p class="fw-semibold mb-0">@selected.Date.ToString("dddd")</p>
+                            <p class="text-muted mb-0 small">
+                                AM: @(selected.AmTimeIn?.ToString("h:mm tt") ?? "—") – @(selected.AmTimeOut?.ToString("h:mm tt") ?? "—")
+                                &nbsp;&middot;&nbsp;
+                                PM: @(selected.PmTimeIn?.ToString("h:mm tt") ?? "—") – @(selected.PmTimeOut?.ToString("h:mm tt") ?? "—")
+                                &nbsp;&middot;&nbsp;
+                                @selected.TotalHours.ToString("0.##") hrs
+                            </p>
+                        </div>
+                        <span class="badge @CompletionBadge(selected)">@CompletionLabel(selected)</span>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-md-6 col-lg-3">
+                            <p class="text-muted small mb-1">AM Time In</p>
+                            @if (!string.IsNullOrEmpty(selected.AmTimeInImageBase64))
+                            {
+                                <img src="data:@(selected.AmTimeInImageType ?? "image/jpeg");base64,@selected.AmTimeInImageBase64"
+                                     class="rounded border w-100" style="max-height:180px;object-fit:cover;" />
+                            }
+                            else
+                            {
+                                <div class="rounded border d-flex align-items-center justify-content-center text-muted"
+                                     style="height:140px;background:var(--bs-tertiary-bg);">
+                                    <i class="bi bi-image me-1"></i> No photo
+                                </div>
+                            }
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <p class="text-muted small mb-1">AM Time Out</p>
+                            @if (!string.IsNullOrEmpty(selected.AmTimeOutImageBase64))
+                            {
+                                <img src="data:@(selected.AmTimeOutImageType ?? "image/jpeg");base64,@selected.AmTimeOutImageBase64"
+                                     class="rounded border w-100" style="max-height:180px;object-fit:cover;" />
+                            }
+                            else
+                            {
+                                <div class="rounded border d-flex align-items-center justify-content-center text-muted"
+                                     style="height:140px;background:var(--bs-tertiary-bg);">
+                                    <i class="bi bi-image me-1"></i> No photo
+                                </div>
+                            }
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <p class="text-muted small mb-1">PM Time In</p>
+                            @if (!string.IsNullOrEmpty(selected.PmTimeInImageBase64))
+                            {
+                                <img src="data:@(selected.PmTimeInImageType ?? "image/jpeg");base64,@selected.PmTimeInImageBase64"
+                                     class="rounded border w-100" style="max-height:180px;object-fit:cover;" />
+                            }
+                            else
+                            {
+                                <div class="rounded border d-flex align-items-center justify-content-center text-muted"
+                                     style="height:140px;background:var(--bs-tertiary-bg);">
+                                    <i class="bi bi-image me-1"></i> No photo
+                                </div>
+                            }
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <p class="text-muted small mb-1">PM Time Out</p>
+                            @if (!string.IsNullOrEmpty(selected.PmTimeOutImageBase64))
+                            {
+                                <img src="data:@(selected.PmTimeOutImageType ?? "image/jpeg");base64,@selected.PmTimeOutImageBase64"
+                                     class="rounded border w-100" style="max-height:180px;object-fit:cover;" />
+                            }
+                            else
+                            {
+                                <div class="rounded border d-flex align-items-center justify-content-center text-muted"
+                                     style="height:140px;background:var(--bs-tertiary-bg);">
+                                    <i class="bi bi-image me-1"></i> No photo
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="mt-3">
+                        <p class="text-muted small mb-1"><i class="bi bi-geo-alt-fill me-1"></i>Location</p>
+                        @if (HasAnyLocation(selected))
+                        {
+                            <div id="attendanceHistoryMap" style="height:220px;border-radius:8px;overflow:hidden;border:1px solid var(--bs-border-color);"></div>
+                        }
+                        else
+                        {
+                            <div class="rounded border d-flex align-items-center justify-content-center text-muted"
+                                 style="height:120px;background:var(--bs-tertiary-bg);">
+                                <i class="bi bi-geo me-1"></i> No location recorded
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <div class="modal-footer border-0 pt-0">
+                    <button class="btn btn-outline-secondary" @onclick="CloseModal">Close</button>
+                </div>
+
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     MAIN PAGE
+════════════════════════════════════════════════════════════════ -->
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-calendar-week" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Attendance</p>
+                <h1 class="h3 mb-1">Attendance History</h1>
+                <p class="text-muted mb-0">View your past Time In / Time Out records, photos, and locations.</p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2">
+            <select class="form-select form-select-sm" style="max-width:140px;" @bind="selectedMonth" @bind:after="LoadAsync">
+                @for (int m = 1; m <= 12; m++)
+                {
+                    var mCopy = m;
+                    <option value="@mCopy">@System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(mCopy)</option>
+                }
+            </select>
+            <select class="form-select form-select-sm" style="max-width:110px;" @bind="selectedYear" @bind:after="LoadAsync">
+                @for (int y = DateTime.Today.Year; y >= DateTime.Today.Year - 3; y--)
+                {
+                    var yCopy = y;
+                    <option value="@yCopy">@yCopy</option>
+                }
+            </select>
+            <button class="btn btn-outline-primary btn-sm" @onclick="ExportPdf" disabled="@(isLoading || exporting || records.Count == 0)">
+                @if (exporting)
+                {
+                    <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                }
+                else
+                {
+                    <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>
+                }
+                Export
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>@System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(selectedMonth) @selectedYear</span>
+                </h2>
+                <p class="text-muted mb-0">
+                    @(isLoading ? "Loading…" : $"{records.Count} {(records.Count == 1 ? "record" : "records")} this month.")
+                </p>
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading attendance history…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="LoadAsync">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (records.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-calendar-x d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">No attendance records for this month.</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Day</th>
+                            <th>AM In</th>
+                            <th>AM Out</th>
+                            <th>PM In</th>
+                            <th>PM Out</th>
+                            <th>Hours</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in pagedRecords)
+                        {
+                            <tr role="button" @onclick="() => OpenDetails(r)">
+                                <td>@r.Date.ToString("MMM d, yyyy")</td>
+                                <td>@r.Date.ToString("dddd")</td>
+                                <td>@(r.AmTimeIn?.ToString("h:mm tt") ?? "—")</td>
+                                <td>@(r.AmTimeOut?.ToString("h:mm tt") ?? "—")</td>
+                                <td>@(r.PmTimeIn?.ToString("h:mm tt") ?? "—")</td>
+                                <td>@(r.PmTimeOut?.ToString("h:mm tt") ?? "—")</td>
+                                <td>@r.TotalHours.ToString("0.##")</td>
+                                <td><span class="badge @CompletionBadge(r)">@CompletionLabel(r)</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr class="fw-bold">
+                            <td colspan="6" class="text-end">Total</td>
+                            <td colspan="2">@records.Sum(r => r.TotalHours).ToString("0.##") hrs</td>
+                        </tr>
+                    </tfoot>
+                </table>
+
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3">
+                    <p class="text-muted small mb-0">
+                        Showing @(records.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, records.Count)
+                        of @records.Count records
+                    </p>
+                    <nav aria-label="Attendance history pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pageNum = p;
+                                <li class="page-item @(pageNum == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pageNum)" @onclick:preventDefault="true">@pageNum</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private const string MapElementId = "attendanceHistoryMap";
+    private const int pageSize = 10;
+
+    private StudentProfile? student;
+    private int selectedMonth = DateTime.Today.Month;
+    private int selectedYear = DateTime.Today.Year;
+    private List<AttendanceRecord> records = [];
+    private List<AttendanceRecord> pagedRecords = [];
+    private AttendanceRecord? selected;
+
+    private bool isLoading = true;
+    private string loadError = string.Empty;
+    private bool _dataLoaded;
+    private bool _mapNeedsInit;
+
+    private int currentPage = 1;
+    private int totalPages => (int)Math.Ceiling(records.Count / (double)pageSize);
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    private bool exporting;
+
+    private async Task ExportPdf()
+    {
+        if (student is null || records.Count == 0) return;
+
+        exporting = true;
+        StateHasChanged();
+
+        try
+        {
+            var periodStart = new DateTime(selectedYear, selectedMonth, 1);
+            var periodEnd = periodStart.AddMonths(1).AddDays(-1);
+
+            var pdfBytes = AttendanceHistoryPdf.GeneratePdf(student, periodStart, periodEnd, records);
+            var fileName = $"AttendanceHistory_{student.LastName}_{periodStart:MMMM yyyy}.pdf".Replace(" ", "_");
+
+            using var stream = new MemoryStream(pdfBytes);
+            using var streamRef = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("downloadFileFromStream", fileName, streamRef);
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Could not export attendance history: {ex.Message}";
+        }
+        finally
+        {
+            exporting = false;
+            StateHasChanged();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_dataLoaded)
+        {
+            _dataLoaded = true;
+            await LoadAsync();
+        }
+
+        if (_mapNeedsInit && selected is not null)
+        {
+            _mapNeedsInit = false;
+            await InitModalMapAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        loadError = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) { loadError = "Could not verify your account."; return; }
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            student ??= await db.StudentProfiles.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.UserId == appUser.Id);
+
+            if (student is null) { loadError = "Could not find your student record."; return; }
+
+            var periodStart = new DateTime(selectedYear, selectedMonth, 1);
+            var periodEnd = periodStart.AddMonths(1).AddDays(-1);
+
+            records = await db.AttendanceRecords
+                .AsNoTracking()
+                .Where(a => a.StudentProfileId == student.Id
+                    && a.Date >= periodStart && a.Date <= periodEnd)
+                .OrderByDescending(a => a.Date)
+                .ToListAsync();
+
+            currentPage = 1;
+            ApplyPaging();
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Could not load attendance history: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedRecords = records.Skip((currentPage - 1) * pageSize).Take(pageSize).ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    private void OpenDetails(AttendanceRecord record)
+    {
+        selected = record;
+        if (HasAnyLocation(record))
+            _mapNeedsInit = true;
+    }
+
+    private async Task CloseModal()
+    {
+        selected = null;
+        try
+        {
+            await JS.InvokeVoidAsync("leafletPicker.destroy", MapElementId);
+        }
+        catch { /* circuit may already be gone, safe to ignore */ }
+    }
+
+    private async Task InitModalMapAsync()
+    {
+        if (selected is null) return;
+
+        try
+        {
+            var points = new List<object>();
+            var pointId = 1;
+
+            if (selected.AmTimeInLatitude.HasValue && selected.AmTimeInLongitude.HasValue)
+            {
+                points.Add(new
+                {
+                    id = pointId++,
+                    companyName = "AM Time In",
+                    address = $"{selected.AmTimeIn?.ToString("h:mm tt")}",
+                    contactPerson = (string?)null,
+                    contactNo = (string?)null,
+                    latitude = selected.AmTimeInLatitude.Value,
+                    longitude = selected.AmTimeInLongitude.Value,
+                    isActive = true
+                });
+            }
+
+            if (selected.AmTimeOutLatitude.HasValue && selected.AmTimeOutLongitude.HasValue)
+            {
+                points.Add(new
+                {
+                    id = pointId++,
+                    companyName = "AM Time Out",
+                    address = $"{selected.AmTimeOut?.ToString("h:mm tt")}",
+                    contactPerson = (string?)null,
+                    contactNo = (string?)null,
+                    latitude = selected.AmTimeOutLatitude.Value,
+                    longitude = selected.AmTimeOutLongitude.Value,
+                    isActive = false
+                });
+            }
+
+            if (selected.PmTimeInLatitude.HasValue && selected.PmTimeInLongitude.HasValue)
+            {
+                points.Add(new
+                {
+                    id = pointId++,
+                    companyName = "PM Time In",
+                    address = $"{selected.PmTimeIn?.ToString("h:mm tt")}",
+                    contactPerson = (string?)null,
+                    contactNo = (string?)null,
+                    latitude = selected.PmTimeInLatitude.Value,
+                    longitude = selected.PmTimeInLongitude.Value,
+                    isActive = true
+                });
+            }
+
+            if (selected.PmTimeOutLatitude.HasValue && selected.PmTimeOutLongitude.HasValue)
+            {
+                points.Add(new
+                {
+                    id = pointId++,
+                    companyName = "PM Time Out",
+                    address = $"{selected.PmTimeOut?.ToString("h:mm tt")}",
+                    contactPerson = (string?)null,
+                    contactNo = (string?)null,
+                    latitude = selected.PmTimeOutLatitude.Value,
+                    longitude = selected.PmTimeOutLongitude.Value,
+                    isActive = false
+                });
+            }
+
+            await JS.InvokeVoidAsync("leafletPicker.initMultiMarker", MapElementId, points);
+        }
+        catch (JSException ex)
+        {
+            Console.WriteLine($"Map JS error: {ex.Message}");
+        }
+    }
+
+    private static bool HasAnyLocation(AttendanceRecord r) =>
+        (r.AmTimeInLatitude.HasValue && r.AmTimeInLongitude.HasValue) ||
+        (r.AmTimeOutLatitude.HasValue && r.AmTimeOutLongitude.HasValue) ||
+        (r.PmTimeInLatitude.HasValue && r.PmTimeInLongitude.HasValue) ||
+        (r.PmTimeOutLatitude.HasValue && r.PmTimeOutLongitude.HasValue);
+
+    // No per-punch approval status anymore (every saved punch already passed
+    // the geofence check), so this reflects how much of the day was logged.
+    private static string CompletionLabel(AttendanceRecord r) => r switch
+    {
+        _ when r.IsFullDayComplete => "Complete",
+        _ when r.IsAmComplete || r.IsPmComplete => "Partial",
+        _ => "In Progress"
+    };
+
+    private static string CompletionBadge(AttendanceRecord r) => r switch
+    {
+        _ when r.IsFullDayComplete => "text-bg-success",
+        _ when r.IsAmComplete || r.IsPmComplete => "text-bg-warning",
+        _ => "text-bg-secondary"
+    };
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _toastTimer?.Dispose();
+        try
+        {
+            await JS.InvokeVoidAsync("leafletPicker.destroy", MapElementId);
+        }
+        catch { /* circuit may already be gone, safe to ignore */ }
+    }
+}

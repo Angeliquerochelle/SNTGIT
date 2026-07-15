@@ -1,0 +1,21 @@
+﻿@inherits LayoutComponentBase
+<div class="login-layout">
+    @Body
+</div>
+<script src="https://www.google.com/recaptcha/api.js" async defer></script>
+<script>
+            window.renderCaptcha = function () {
+        if (window.grecaptcha && window.grecaptcha.render) {
+            var el = document.querySelector('.g-recaptcha');
+            if (el && !el.hasChildNodes()) {
+                try {
+                    window.grecaptcha.render(el, {
+                        sitekey: el.dataset.sitekey
+                    });
+                } catch (e) { }
+            }
+        } else {
+            setTimeout(window.renderCaptcha, 300);
+        }
+    };
+</script>

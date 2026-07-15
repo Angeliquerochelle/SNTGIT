@@ -1,0 +1,426 @@
+﻿@layout AdminLayout
+@page "/admin/records/academic-years"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+
+<PageTitle>Academic Years | SNAP TRACK</PageTitle>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     ADD / EDIT MODAL
+════════════════════════════════════════════════════════════════ -->
+@if (showModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-dialog-centered" style="max-width:440px;">
+            <div class="modal-content">
+
+                <div class="modal-header border-0 pb-0">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="page-icon" style="width:36px;height:36px;font-size:1rem;">
+                            <i class="bi bi-calendar-range" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <p class="eyebrow mb-0" style="font-size:.7rem;">Records</p>
+                            <h5 class="modal-title mb-0">@(editingItem is null ? "Add Academic Year" : "Edit Academic Year")</h5>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="CloseModal" aria-label="Close" disabled="@isSaving"></button>
+                </div>
+
+                <div class="modal-body pt-3">
+                    @if (!string.IsNullOrEmpty(modalError))
+                    {
+                        <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                            <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                            <span>@modalError</span>
+                        </div>
+                    }
+
+                    <div class="row g-3">
+                        <div class="col-6">
+                            <label class="form-label" for="startYear">Start Year <span class="text-danger">*</span></label>
+                            <input class="form-control @(validated && form.StartYear is null ? "is-invalid" : "")"
+                                   id="startYear" type="number" min="2000" max="2100"
+                                   @bind="form.StartYear" disabled="@isSaving"
+                                   placeholder="e.g. 2024" />
+                            <div class="invalid-feedback">Start year is required.</div>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label" for="endYear">End Year <span class="text-danger">*</span></label>
+                            <input class="form-control @(validated && form.EndYear is null ? "is-invalid" : "")"
+                                   id="endYear" type="number" min="2000" max="2100"
+                                   @bind="form.EndYear" disabled="@isSaving"
+                                   placeholder="e.g. 2025" />
+                            <div class="invalid-feedback">End year is required.</div>
+                        </div>
+                    </div>
+
+                    @if (form.StartYear.HasValue && form.EndYear.HasValue)
+                    {
+                        <p class="text-muted small mt-2 mb-0">
+                            <i class="bi bi-eye me-1"></i>
+                            Preview: <strong>@form.StartYear-@form.EndYear</strong>
+                        </p>
+                    }
+                </div>
+
+                <div class="modal-footer border-0 pt-0">
+                    <button class="btn btn-outline-secondary" @onclick="CloseModal" disabled="@isSaving">Cancel</button>
+                    <button class="btn btn-primary" @onclick="HandleSave" disabled="@isSaving">
+                        @if (isSaving)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Saving…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>
+                            <span>@(editingItem is null ? "Add Year" : "Save Changes")</span>
+                        }
+                    </button>
+                </div>
+
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     DELETE CONFIRM MODAL
+════════════════════════════════════════════════════════════════ -->
+@if (itemToDelete is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-dialog-centered" style="max-width:420px;">
+            <div class="modal-content">
+                <div class="modal-body text-center py-4 px-4">
+                    <div class="mb-3" style="font-size:2.5rem;color:var(--bs-danger);">
+                        <i class="bi bi-calendar-x-fill"></i>
+                    </div>
+                    <h5 class="fw-bold mb-1">Delete Academic Year?</h5>
+                    <p class="text-muted mb-0">
+                        This will permanently remove <strong>@itemToDelete.Label</strong>.
+                        Students assigned to this batch will lose the reference.
+                    </p>
+                </div>
+                <div class="modal-footer border-0 justify-content-center pt-0 pb-4 gap-2">
+                    <button class="btn btn-outline-secondary" @onclick="() => itemToDelete = null" disabled="@isDeleting">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ConfirmDelete" disabled="@isDeleting">
+                        @if (isDeleting)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Deleting…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-trash me-1"></i>
+                            <span>Yes, Delete</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     MAIN PAGE
+════════════════════════════════════════════════════════════════ -->
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-calendar-range" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Records</p>
+                <h1 class="h3 mb-1">Academic Years</h1>
+                <p class="text-muted mb-0">Manage school year batches used when enrolling students.</p>
+            </div>
+        </div>
+        <div class="heading-actions">
+            <button class="btn btn-primary btn-sm" @onclick="OpenAddModal">
+                <i class="bi bi-plus-lg" aria-hidden="true"></i> Add Academic Year
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>All Academic Years</span>
+                </h2>
+                <p class="text-muted mb-0">@items.Count @(items.Count == 1 ? "entry" : "entries") total.</p>
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading academic years…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (items.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-calendar-plus d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-3">No academic years yet.</p>
+                <button class="btn btn-primary btn-sm" @onclick="OpenAddModal">
+                    <i class="bi bi-plus-lg me-1"></i> Add the first one
+                </button>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Academic Year</th>
+                            <th scope="col">Start Year</th>
+                            <th scope="col">End Year</th>
+                            <th scope="col" class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in pagedItems)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <div class="rounded d-flex align-items-center justify-content-center flex-shrink-0"
+                                             style="width:36px;height:36px;background:#1a2347;color:#d4af37;font-size:.8rem;">
+                                            <i class="bi bi-calendar2"></i>
+                                        </div>
+                                        <strong>@item.Label</strong>
+                                    </div>
+                                </td>
+                                <td class="small text-muted">@(item.StartYear?.ToString() ?? "—")</td>
+                                <td class="small text-muted">@(item.EndYear?.ToString() ?? "—")</td>
+                                <td class="text-end">
+                                    <div class="d-flex justify-content-end gap-1">
+                                        <button class="btn btn-light btn-sm" @onclick="() => OpenEditModal(item)" title="Edit">
+                                            <i class="bi bi-pencil me-1"></i> Edit
+                                        </button>
+                                        <button class="btn btn-outline-danger btn-sm" @onclick="() => itemToDelete = item" title="Delete">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3">
+                    <p class="text-muted small mb-0">
+                        Showing @(items.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, items.Count)
+                        of @items.Count @(items.Count == 1 ? "entry" : "entries")
+                    </p>
+                    <nav aria-label="Academic years pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pageNum = p;
+                                <li class="page-item @(pageNum == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pageNum)" @onclick:preventDefault="true">@pageNum</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<AcademicYear> items = [];
+    private AcademicYear? editingItem;
+    private AcademicYear? itemToDelete;
+    private bool isLoading = true;
+    private bool isSaving;
+    private bool isDeleting;
+    private bool showModal;
+    private bool validated;
+    private string loadError = string.Empty;
+    private string modalError = string.Empty;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    private AcademicYearForm form = new();
+
+    private const int pageSize = 10;
+    private int currentPage = 1;
+    private List<AcademicYear> pagedItems = [];
+    private int totalPages => (int)Math.Ceiling(items.Count / (double)pageSize);
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedItems = items.Skip((currentPage - 1) * pageSize).Take(pageSize).ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true; loadError = string.Empty; StateHasChanged();
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            ApplyPaging();
+            items = await db.AcademicYears.AsNoTracking()
+                .OrderByDescending(a => a.StartYear)
+                .ToListAsync();
+            ApplyPaging();
+        }
+        catch (Exception ex) { loadError = $"Could not load academic years: {ex.Message}"; }
+        finally { isLoading = false; StateHasChanged(); }
+    }
+
+    private void OpenAddModal()
+    {
+        editingItem = null;
+        form = new();
+        validated = false;
+        modalError = string.Empty;
+        showModal = true;
+    }
+
+    private void OpenEditModal(AcademicYear item)
+    {
+        editingItem = item;
+        form = new() { StartYear = item.StartYear, EndYear = item.EndYear };
+        validated = false;
+        modalError = string.Empty;
+        showModal = true;
+    }
+
+    private void CloseModal() { showModal = false; editingItem = null; }
+
+    private async Task HandleSave()
+    {
+        validated = true;
+        modalError = string.Empty;
+        if (form.StartYear is null || form.EndYear is null) return;
+        if (form.EndYear <= form.StartYear) { modalError = "End year must be greater than start year."; return; }
+
+        isSaving = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            if (editingItem is null)
+            {
+                var exists = await db.AcademicYears.AnyAsync(a => a.StartYear == form.StartYear && a.EndYear == form.EndYear);
+                if (exists) { modalError = "This academic year already exists."; return; }
+                db.AcademicYears.Add(new AcademicYear
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    StartYear = form.StartYear,
+                    EndYear = form.EndYear
+                });
+                await db.SaveChangesAsync();
+                ShowToast($"{form.StartYear}-{form.EndYear} added.", true);
+            }
+            else
+            {
+                var record = await db.AcademicYears.FindAsync(editingItem.Id);
+                if (record is null) { modalError = "Record not found."; return; }
+                record.StartYear = form.StartYear;
+                record.EndYear = form.EndYear;
+                await db.SaveChangesAsync();
+                ShowToast($"{form.StartYear}-{form.EndYear} updated.", true);
+            }
+            showModal = false;
+            editingItem = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) { modalError = $"Could not save: {ex.Message}"; }
+        finally { isSaving = false; }
+    }
+
+    private async Task ConfirmDelete()
+    {
+        if (itemToDelete is null) return;
+        isDeleting = true;
+        var label = itemToDelete.Label;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.AcademicYears.FindAsync(itemToDelete.Id);
+            if (record is not null) { db.AcademicYears.Remove(record); await db.SaveChangesAsync(); }
+            itemToDelete = null;
+            ShowToast($"{label} deleted.", true);
+            await LoadAsync();
+        }
+        catch { itemToDelete = null; ShowToast("Could not delete. It may be in use by students.", false); }
+        finally { isDeleting = false; StateHasChanged(); }
+    }
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) => { toastMessage = string.Empty; _toastTimer?.Dispose(); InvokeAsync(StateHasChanged); };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+
+    private class AcademicYearForm
+    {
+        public short? StartYear { get; set; }
+        public short? EndYear { get; set; }
+    }
+}

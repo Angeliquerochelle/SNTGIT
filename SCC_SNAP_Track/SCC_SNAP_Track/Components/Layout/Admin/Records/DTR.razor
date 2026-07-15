@@ -1,0 +1,496 @@
+﻿@layout AdminLayout
+@page "/admin/records/dtr"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+
+<PageTitle>Daily Time Records | SNAP TRACK</PageTitle>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     DETAIL MODAL — linked attendance rows
+════════════════════════════════════════════════════════════════ -->
+@if (viewingDtr is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+
+                <div class="modal-header border-0 pb-0">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="page-icon" style="width:36px;height:36px;font-size:1rem;">
+                            <i class="bi bi-journal-text" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <p class="eyebrow mb-0" style="font-size:.7rem;">DTR</p>
+                            <h5 class="modal-title mb-0">
+                                @viewingDtr.Student?.FirstName @viewingDtr.Student?.LastName
+                                — @viewingDtr.PeriodStart.ToString("MMM d") to @viewingDtr.PeriodEnd.ToString("MMM d, yyyy")
+                            </h5>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="CloseDetail" aria-label="Close" disabled="@isActing"></button>
+                </div>
+
+                <div class="modal-body pt-3">
+                    @if (!string.IsNullOrEmpty(actionError))
+                    {
+                        <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                            <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                            <span>@actionError</span>
+                        </div>
+                    }
+
+                    <!-- Summary -->
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-3">
+                            <div class="p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">Total Hours</p>
+                                <p class="fw-semibold mb-0">@viewingDtr.TotalHours.ToString("F2") hrs</p>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">Status</p>
+                                <p class="fw-semibold mb-0">
+                                    <span class="badge @GetDtrStatusBadge(viewingDtr.Status)">@viewingDtr.Status</span>
+                                </p>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">Period Start</p>
+                                <p class="fw-semibold mb-0">@viewingDtr.PeriodStart.ToString("MMM d, yyyy")</p>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">Period End</p>
+                                <p class="fw-semibold mb-0">@viewingDtr.PeriodEnd.ToString("MMM d, yyyy")</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Linked attendance rows -->
+                    @if (dtrAttendanceRows.Count == 0)
+                    {
+                        <div class="text-center text-muted py-3 small">No attendance entries linked to this DTR.</div>
+                    }
+                    else
+                    {
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>AM In</th>
+                                        <th>AM Out</th>
+                                        <th>PM In</th>
+                                        <th>PM Out</th>
+                                        <th>Hours</th>
+                                        <th>Coverage</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var row in dtrAttendanceRows)
+                                    {
+                                        <tr>
+                                            <td class="small">@row.Date.ToString("MMM d, yyyy")</td>
+                                            <td class="small">@(row.AmTimeIn?.ToLocalTime().ToString("hh:mm tt") ?? "—")</td>
+                                            <td class="small">@(row.AmTimeOut?.ToLocalTime().ToString("hh:mm tt") ?? "—")</td>
+                                            <td class="small">@(row.PmTimeIn?.ToLocalTime().ToString("hh:mm tt") ?? "—")</td>
+                                            <td class="small">@(row.PmTimeOut?.ToLocalTime().ToString("hh:mm tt") ?? "—")</td>
+                                            <td class="small">@row.TotalHours.ToString("F2")</td>
+                                            <td><span class="badge @CompletionBadge(row)">@CompletionLabel(row)</span></td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+
+                    @if (viewingDtr.Status == "Submitted")
+                    {
+                        <div class="mt-3">
+                            <label class="form-label small fw-semibold" for="dtrRejectReason">
+                                Rejection Reason <span class="text-muted fw-normal">(required when rejecting)</span>
+                            </label>
+                            <textarea class="form-control" id="dtrRejectReason" rows="2"
+                                      @bind="rejectionReason" disabled="@isActing"
+                                      placeholder="State the reason for rejection…"></textarea>
+                        </div>
+                    }
+                </div>
+
+                <div class="modal-footer border-0 pt-0">
+                    <button class="btn btn-outline-secondary" @onclick="CloseDetail" disabled="@isActing">Close</button>
+                    @if (viewingDtr.Status == "Submitted")
+                    {
+                        <button class="btn btn-outline-danger" @onclick="() => HandleDtrAction(false)" disabled="@isActing">
+                            @if (isActing)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            }
+                            <i class="bi bi-x-circle me-1"></i> Reject
+                        </button>
+                        <button class="btn btn-success" @onclick="() => HandleDtrAction(true)" disabled="@isActing">
+                            @if (isActing)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            }
+                            <i class="bi bi-check2-circle me-1"></i> Approve
+                        </button>
+                    }
+                </div>
+
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     MAIN PAGE
+════════════════════════════════════════════════════════════════ -->
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-journal-text" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Records</p>
+                <h1 class="h3 mb-1">Daily Time Records</h1>
+                <p class="text-muted mb-0">Review and approve submitted DTR periods from students.</p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2 flex-wrap">
+            <input class="form-control form-control-sm" style="max-width:200px;"
+                   type="search" placeholder="Search student…"
+                   value="@searchTerm" @oninput="OnSearchChanged" />
+            <select class="form-select form-select-sm" style="max-width:150px;" @bind="statusFilter" @bind:after="ApplyFilter">
+                <option value="">All Statuses</option>
+                <option value="Draft">Draft</option>
+                <option value="Submitted">Submitted</option>
+                <option value="Approved">Approved</option>
+                <option value="Rejected">Rejected</option>
+            </select>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>All DTR Submissions</span>
+                </h2>
+                <p class="text-muted mb-0">@filtered.Count of @items.Count records.</p>
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading DTR records…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (filtered.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-journal-text d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">@(items.Count == 0 ? "No DTR records yet." : "No records match your filter.")</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Student</th>
+                            <th scope="col">Period</th>
+                            <th scope="col">Total Hours</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Submitted</th>
+                            <th scope="col" class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var dtr in pagedItems)
+                        {
+                            <tr>
+                                <td>
+                                    <div>
+                                        <p class="fw-semibold mb-0 small">@dtr.Student?.FirstName @dtr.Student?.LastName</p>
+                                        <p class="text-muted mb-0" style="font-size:.75rem;">@dtr.Student?.StudentNo</p>
+                                    </div>
+                                </td>
+                                <td class="small">
+                                    @dtr.PeriodStart.ToString("MMM d") – @dtr.PeriodEnd.ToString("MMM d, yyyy")
+                                </td>
+                                <td class="small">@dtr.TotalHours.ToString("F2") hrs</td>
+                                <td>
+                                    <span class="badge @GetDtrStatusBadge(dtr.Status)">@dtr.Status</span>
+                                </td>
+                                <td class="small">@dtr.CreatedAt.ToLocalTime().ToString("MMM d, yyyy")</td>
+                                <td class="text-end">
+                                    <button class="btn btn-light btn-sm" @onclick="() => OpenDetail(dtr)">
+                                        <i class="bi bi-eye me-1"></i> View
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3">
+                    <p class="text-muted small mb-0">
+                        Showing @(filtered.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, filtered.Count)
+                        of @filtered.Count records
+                    </p>
+                    <nav aria-label="DTR pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pn = p;
+                                <li class="page-item @(pn == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pn)" @onclick:preventDefault="true">@pn</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<DailyTimeRecord> items = [];
+    private List<DailyTimeRecord> filtered = [];
+    private DailyTimeRecord? viewingDtr;
+    private List<AttendanceRecord> dtrAttendanceRows = [];
+    private string searchTerm = string.Empty;
+    private string statusFilter = string.Empty;
+    private bool isLoading = true;
+    private bool isActing;
+    private string loadError = string.Empty;
+    private string actionError = string.Empty;
+    private string rejectionReason = string.Empty;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    private const int pageSize = 15;
+    private int currentPage = 1;
+    private List<DailyTimeRecord> pagedItems = [];
+    private int totalPages => (int)Math.Ceiling(filtered.Count / (double)pageSize);
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedItems = filtered.Skip((currentPage - 1) * pageSize).Take(pageSize).ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true; loadError = string.Empty; StateHasChanged();
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            items = await db.DailyTimeRecords
+                .AsNoTracking()
+                .Include(d => d.Student)
+                .OrderByDescending(d => d.CreatedAt)
+                .Select(d => new DailyTimeRecord
+                {
+                    Id = d.Id,
+                    StudentProfileId = d.StudentProfileId,
+                    Student = d.Student == null ? null : new StudentProfile
+                    {
+                        Id = d.Student.Id,
+                        FirstName = d.Student.FirstName,
+                        LastName = d.Student.LastName,
+                        StudentNo = d.Student.StudentNo
+                    },
+                    PeriodStart = d.PeriodStart,
+                    PeriodEnd = d.PeriodEnd,
+                    TotalHours = d.TotalHours,
+                    Status = d.Status,
+                    CreatedAt = d.CreatedAt,
+                    ApprovedAt = d.ApprovedAt
+                })
+                .ToListAsync();
+            ApplyFilter();
+        }
+        catch (Exception ex) { loadError = $"Could not load DTR records: {ex.Message}"; }
+        finally { isLoading = false; StateHasChanged(); }
+    }
+
+    private void OnSearchChanged(ChangeEventArgs e)
+    {
+        searchTerm = e.Value?.ToString() ?? string.Empty;
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        currentPage = 1;
+        filtered = items.Where(d =>
+        {
+            var matchSearch = string.IsNullOrWhiteSpace(searchTerm) ||
+                (d.Student?.FirstName?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (d.Student?.LastName?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (d.Student?.StudentNo?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false);
+            var matchStatus = string.IsNullOrEmpty(statusFilter) || d.Status == statusFilter;
+            return matchSearch && matchStatus;
+        }).ToList();
+        ApplyPaging();
+    }
+
+    private async Task OpenDetail(DailyTimeRecord dtr)
+    {
+        actionError = string.Empty;
+        rejectionReason = string.Empty;
+        dtrAttendanceRows = [];
+
+        await using var db = await DbContextFactory.CreateDbContextAsync();
+        viewingDtr = await db.DailyTimeRecords
+            .AsNoTracking()
+            .Include(d => d.Student)
+            .FirstOrDefaultAsync(d => d.Id == dtr.Id);
+
+        dtrAttendanceRows = await db.AttendanceRecords
+            .AsNoTracking()
+            .Where(a => a.DailyTimeRecordId == dtr.Id)
+            .OrderBy(a => a.Date)
+            .Select(a => new AttendanceRecord
+            {
+                Id = a.Id,
+                Date = a.Date,
+                AmTimeIn = a.AmTimeIn,
+                AmTimeOut = a.AmTimeOut,
+                PmTimeIn = a.PmTimeIn,
+                PmTimeOut = a.PmTimeOut,
+                TotalHours = a.TotalHours
+            })
+            .ToListAsync();
+
+        StateHasChanged();
+    }
+
+    private void CloseDetail() { viewingDtr = null; dtrAttendanceRows = []; actionError = string.Empty; rejectionReason = string.Empty; }
+
+    private async Task HandleDtrAction(bool approve)
+    {
+        if (viewingDtr is null) return;
+        if (!approve && string.IsNullOrWhiteSpace(rejectionReason))
+        {
+            actionError = "Please enter a rejection reason.";
+            return;
+        }
+
+        isActing = true; actionError = string.Empty;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.DailyTimeRecords.FindAsync(viewingDtr.Id);
+            if (record is null) { actionError = "Record not found."; return; }
+
+            record.Status = approve ? "Approved" : "Rejected";
+            if (approve) record.ApprovedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+
+            viewingDtr.Status = record.Status;
+            var listItem = items.FirstOrDefault(i => i.Id == viewingDtr.Id);
+            if (listItem is not null) listItem.Status = record.Status;
+            ApplyFilter();
+
+            ShowToast(approve ? "DTR approved." : "DTR rejected.", true);
+            CloseDetail();
+        }
+        catch (Exception ex) { actionError = $"Could not update: {ex.Message}"; }
+        finally { isActing = false; }
+    }
+
+    // No per-punch approval status anymore (every saved punch already passed
+    // the geofence check), so this reflects how much of the day was logged.
+    private static string CompletionLabel(AttendanceRecord r) => r switch
+    {
+        _ when r.IsFullDayComplete => "Complete",
+        _ when r.IsAmComplete || r.IsPmComplete => "Partial",
+        _ => "In Progress"
+    };
+
+    private static string CompletionBadge(AttendanceRecord r) => r switch
+    {
+        _ when r.IsFullDayComplete => "text-bg-success",
+        _ when r.IsAmComplete || r.IsPmComplete => "text-bg-warning",
+        _ => "text-bg-secondary"
+    };
+
+    private static string GetDtrStatusBadge(string s) => s switch
+    {
+        "Approved" => "text-bg-success",
+        "Rejected" => "text-bg-danger",
+        "Submitted" => "text-bg-primary",
+        _ => "text-bg-secondary"
+    };
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) => { toastMessage = string.Empty; _toastTimer?.Dispose(); InvokeAsync(StateHasChanged); };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+}

@@ -1,0 +1,678 @@
+﻿@layout AdminLayout
+@page "/admin/users/deans/{Id:int}"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>@(dean is null ? "Dean" : $"{dean.FirstName} {dean.LastName}") | SNAP TRACK</PageTitle>
+
+<!-- Delete confirm modal -->
+@if (showDeleteModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-dialog-centered" style="max-width:420px;">
+            <div class="modal-content">
+                <div class="modal-body text-center py-4 px-4">
+                    <div class="mb-3" style="font-size:2.5rem;color:var(--bs-danger);">
+                        <i class="bi bi-person-x-fill"></i>
+                    </div>
+                    <h5 class="fw-bold mb-1">Remove Dean?</h5>
+                    <p class="text-muted mb-0">
+                        Permanently deletes <strong>@dean?.FirstName @dean?.LastName</strong>
+                        and their login account. This cannot be undone.
+                    </p>
+                </div>
+                <div class="modal-footer border-0 justify-content-center pt-0 pb-4 gap-2">
+                    <button class="btn btn-outline-secondary" @onclick="() => showDeleteModal = false" disabled="@isDeleting">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ConfirmDelete" disabled="@isDeleting">
+                        @if (isDeleting)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Removing…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-trash me-1"></i>
+                            <span>Yes, Remove</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-person-badge" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Deans</p>
+                <h1 class="h3 mb-1">
+                    @(isLoading ? "Loading…" : dean is null ? "Not Found" : $"{dean.FirstName} {dean.LastName}")
+                </h1>
+                <p class="text-muted mb-0">View and manage this dean's profile.</p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2">
+            <a class="btn btn-outline-secondary btn-sm" href="/admin/users/deans">
+                <i class="bi bi-arrow-left" aria-hidden="true"></i> Back
+            </a>
+            @if (dean is not null)
+            {
+                <button class="btn btn-outline-danger btn-sm" @onclick="() => showDeleteModal = true">
+                    <i class="bi bi-trash" aria-hidden="true"></i> Remove
+                </button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    @if (isLoading)
+    {
+        <div class="p-5 text-center text-muted">
+            <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+            Loading dean profile…
+        </div>
+    }
+    else if (dean is null)
+    {
+        <div class="panel p-5 text-center text-muted">
+            <i class="bi bi-person-slash d-block mb-2" style="font-size:2.5rem;"></i>
+            <p class="mb-3">Dean not found or has been deleted.</p>
+            <a class="btn btn-outline-secondary btn-sm" href="/admin/users/deans">
+                <i class="bi bi-arrow-left me-1"></i> Back to Deans
+            </a>
+        </div>
+    }
+    else
+    {
+        <section class="row g-3 mt-0">
+
+            <!-- ── Left: profile card ─────────────────────────────────── -->
+            <div class="col-12 col-xl-4">
+                <div class="panel h-100 text-center profile-card">
+
+                    <div class="profile-cover" style="background:linear-gradient(135deg,#1a2347 0%,#2d3d8f 100%);min-height:80px;"></div>
+
+                    <div style="margin-top:-36px;position:relative;z-index:1;display:inline-block;">
+                        @if (isPhotoLoading)
+                        {
+                            <div class="rounded-circle d-flex align-items-center justify-content-center"
+                                 style="width:72px;height:72px;background:#e9ecef;border:3px solid white;">
+                                <div class="spinner-border spinner-border-sm text-muted" role="status" aria-hidden="true"></div>
+                            </div>
+                        }
+                        else if (!string.IsNullOrEmpty(previewImageBase64))
+                        {
+                            <img src="data:@previewImageType;base64,@previewImageBase64"
+                                 class="rounded-circle"
+                                 style="width:72px;height:72px;object-fit:cover;border:3px solid #d4af37;"
+                                 alt="Preview" />
+                        }
+                        else if (!string.IsNullOrEmpty(dean.ProfileImageBase64))
+                        {
+                            <img src="data:@dean.ProfileImageType;base64,@dean.ProfileImageBase64"
+                                 class="rounded-circle"
+                                 style="width:72px;height:72px;object-fit:cover;border:3px solid white;"
+                                 alt="@dean.FirstName" />
+                        }
+                        else
+                        {
+                            <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white"
+                                 style="width:72px;height:72px;background:#1a2347;font-size:1.3rem;border:3px solid white;">
+                                @GetInitials(dean.FirstName, dean.LastName)
+                            </div>
+                        }
+                    </div>
+
+                    <div class="mt-2 mb-3">
+                        <div class="d-flex justify-content-center gap-2 flex-wrap">
+                            <label class="btn btn-outline-secondary btn-sm mb-0" style="cursor:pointer;" title="Upload new photo">
+                                <i class="bi bi-camera me-1"></i>
+                                @(string.IsNullOrEmpty(dean.ProfileImageBase64) && string.IsNullOrEmpty(previewImageBase64) ? "Add Photo" : "Change Photo")
+                                <InputFile OnChange="OnPhotoChanged" accept="image/jpeg,image/png" style="display:none;" disabled="@isSaving" />
+                            </label>
+                            @if (!string.IsNullOrEmpty(dean.ProfileImageBase64) || !string.IsNullOrEmpty(previewImageBase64))
+                            {
+                                <button class="btn btn-outline-danger btn-sm"
+                                        @onclick="RemovePhoto"
+                                        @onclick:preventDefault="true"
+                                        @onclick:stopPropagation="true"
+                                        disabled="@isSaving"
+                                        type="button"
+                                        title="Remove photo">
+                                    <i class="bi bi-x-lg"></i>
+                                </button>
+                            }
+                        </div>
+                        @if (!string.IsNullOrEmpty(photoError))
+                        {
+                            <p class="text-danger small mb-0 mt-1"><i class="bi bi-exclamation-circle me-1"></i>@photoError</p>
+                        }
+                        @if (!string.IsNullOrEmpty(previewImageBase64))
+                        {
+                            <p class="text-warning small mb-0 mt-1">
+                                <i class="bi bi-clock-history me-1"></i>Unsaved — click Save Changes to apply.
+                            </p>
+                        }
+                        @if (photoPendingRemoval)
+                        {
+                            <p class="text-warning small mb-0 mt-1">
+                                <i class="bi bi-clock-history me-1"></i>Photo removal pending — click Save Changes to apply.
+                            </p>
+                        }
+                        <p class="text-muted mb-0 mt-1" style="font-size:.7rem;">JPG or PNG · max 2 MB</p>
+                    </div>
+
+                    <h2 class="h5 mb-1">@dean.FirstName @dean.LastName</h2>
+                    <p class="text-muted mb-3 small">@(dean.Department?.Name ?? "Dean")</p>
+
+                    <div class="d-flex justify-content-center gap-2 mb-3">
+                        <span class="badge text-bg-primary">Dean</span>
+                        <span class="badge text-bg-success">Active</span>
+                    </div>
+
+                    <div class="info-list mt-2 text-start">
+                        <div><span>Email</span><strong class="text-break" style="font-size:.8rem;">@dean.Email</strong></div>
+                        <div><span>Gender</span><strong>@(dean.Gender?.Name ?? "—")</strong></div>
+                        <div><span>Department</span><strong>@(dean.Department?.Name ?? "—")</strong></div>
+                        <div><span>Contact</span><strong>@(string.IsNullOrWhiteSpace(dean.ContactNo) ? "—" : dean.ContactNo)</strong></div>
+                        <div><span>Joined</span><strong>@dean.CreatedAt.ToLocalTime().ToString("MMM d, yyyy")</strong></div>
+                        @if (dean.UpdatedAt.HasValue)
+                        {
+                            <div><span>Updated</span><strong>@dean.UpdatedAt.Value.ToLocalTime().ToString("MMM d, yyyy")</strong></div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- ── Right: edit form ──────────────────────────────────── -->
+            <div class="col-12 col-xl-8">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="h5 mb-1 section-title">
+                                <i class="bi bi-person-gear" aria-hidden="true"></i>
+                                <span>Edit Profile</span>
+                            </h2>
+                            <p class="text-muted mb-0">Update this dean's details.</p>
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(editError))
+                    {
+                        <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                            <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                            <span>@editError</span>
+                        </div>
+                    }
+
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="editFirstName">First Name <span class="text-danger">*</span></label>
+                            <input class="form-control @(editValidated && string.IsNullOrWhiteSpace(editForm.FirstName) ? "is-invalid" : "")"
+                                   id="editFirstName" type="text" @bind="editForm.FirstName" disabled="@isSaving" />
+                            <div class="invalid-feedback">First name is required.</div>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label" for="editMiddleInitial">M.I.</label>
+                            <input class="form-control" id="editMiddleInitial" type="text" maxlength="2"
+                                   @bind="editForm.MiddleInitial" disabled="@isSaving" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="editLastName">Last Name <span class="text-danger">*</span></label>
+                            <input class="form-control @(editValidated && string.IsNullOrWhiteSpace(editForm.LastName) ? "is-invalid" : "")"
+                                   id="editLastName" type="text" @bind="editForm.LastName" disabled="@isSaving" />
+                            <div class="invalid-feedback">Last name is required.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="editEmail">Email <span class="text-danger">*</span></label>
+                            <input class="form-control @(editValidated && string.IsNullOrWhiteSpace(editForm.Email) ? "is-invalid" : "")"
+                                   id="editEmail" type="email" @bind="editForm.Email" disabled="@isSaving" />
+                            <div class="invalid-feedback">A valid email is required.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="editContactNo">Contact No.</label>
+                            <input class="form-control" id="editContactNo" type="tel" @bind="editForm.ContactNo" disabled="@isSaving" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="editGender">Gender</label>
+                            <select class="form-select" id="editGender" @bind="editForm.GenderId" disabled="@isSaving">
+                                <option value="">— Select gender —</option>
+                                @foreach (var g in genders)
+                                {
+                                    <option value="@g.Id">@g.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="editDepartment">Department</label>
+                            <select class="form-select" id="editDepartment" @bind="editForm.DepartmentId" disabled="@isSaving">
+                                <option value="">— Select department —</option>
+                                @foreach (var d in availableDepartments)
+                                {
+                                    <option value="@d.Id">@d.Name</option>
+                                }
+                            </select>
+                            <p class="text-muted small mb-0 mt-1">
+                                Departments already assigned to another dean are hidden.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-end gap-2 mt-4">
+                        <button class="btn btn-outline-secondary" @onclick="ResetForm" disabled="@isSaving">
+                            Discard Changes
+                        </button>
+                        <button class="btn btn-primary" @onclick="HandleSave" disabled="@isSaving">
+                            @if (isSaving)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                <span>Saving…</span>
+                            }
+                            else
+                            {
+                                <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>
+                                <span>Save Changes</span>
+                            }
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private DeanProfile? dean;
+    private List<Department> departments = [];
+
+    // NEW: departments available for THIS dean (their own + any unassigned ones).
+    private List<Department> availableDepartments = [];
+
+    private List<Gender> genders = [];
+    private bool isLoading = true;
+    private bool isPhotoLoading = true;
+    private bool isSaving;
+    private bool isDeleting;
+    private bool showDeleteModal;
+    private bool editValidated;
+    private string editError = string.Empty;
+    private string photoError = string.Empty;
+    private EditDeanForm editForm = new();
+
+    private string? previewImageBase64;
+    private string? previewImageType;
+    private bool photoPendingRemoval;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadDeanAsync();
+    }
+
+    private async Task LoadDeanAsync()
+    {
+        isLoading = true;
+        isPhotoLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            dean = await db.DeanProfiles
+                .AsNoTracking()
+                .Include(d => d.Department)
+                .Include(d => d.Gender)
+                .Select(d => new DeanProfile
+                {
+                    Id = d.Id,
+                    UserId = d.UserId,
+                    FirstName = d.FirstName,
+                    MiddleInitial = d.MiddleInitial,
+                    LastName = d.LastName,
+                    Email = d.Email,
+                    ContactNo = d.ContactNo,
+                    DepartmentId = d.DepartmentId,
+                    Department = d.Department == null ? null : new Department { Id = d.Department.Id, Name = d.Department.Name },
+                    GenderId = d.GenderId,
+                    Gender = d.Gender == null ? null : new Gender { Id = d.Gender.Id, Code = d.Gender.Code, Name = d.Gender.Name },
+                    CreatedAt = d.CreatedAt,
+                    UpdatedAt = d.UpdatedAt,
+                    ProfileImageBase64 = null,
+                    ProfileImageType = null
+                })
+                .FirstOrDefaultAsync(d => d.Id == Id);
+
+            departments = await db.Departments.AsNoTracking().OrderBy(x => x.Name).ToListAsync();
+            genders = await db.Genders.AsNoTracking().OrderBy(g => g.Name).ToListAsync();
+
+            // NEW: exclude departments already assigned to OTHER deans, but
+            // keep this dean's own currently-assigned department selectable.
+            var takenByOtherDeans = await db.DeanProfiles
+                .AsNoTracking()
+                .Where(d => d.Id != Id && d.DepartmentId != null)
+                .Select(d => d.DepartmentId!)
+                .ToListAsync();
+
+            availableDepartments = departments
+                .Where(d => !takenByOtherDeans.Contains(d.Id))
+                .ToList();
+
+            if (dean is not null) PopulateForm(dean);
+        }
+        catch (Exception ex)
+        {
+            editError = $"Could not load dean: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+
+        if (dean is not null)
+            await LoadPhotoAsync();
+    }
+
+    private async Task LoadPhotoAsync()
+    {
+        isPhotoLoading = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var photo = await db.DeanProfiles
+                .AsNoTracking()
+                .Where(d => d.Id == Id)
+                .Select(d => new { d.ProfileImageBase64, d.ProfileImageType })
+                .FirstOrDefaultAsync();
+
+            if (photo is not null && dean is not null)
+            {
+                dean.ProfileImageBase64 = photo.ProfileImageBase64;
+                dean.ProfileImageType = photo.ProfileImageType;
+            }
+        }
+        catch { }
+        finally
+        {
+            isPhotoLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void PopulateForm(DeanProfile d)
+    {
+        editForm = new EditDeanForm
+        {
+            FirstName = d.FirstName,
+            MiddleInitial = d.MiddleInitial,
+            LastName = d.LastName,
+            Email = d.Email,
+            ContactNo = d.ContactNo,
+            DepartmentId = d.DepartmentId,
+            GenderId = d.GenderId
+        };
+        previewImageBase64 = null;
+        previewImageType = null;
+        photoPendingRemoval = false;
+    }
+
+    private void ResetForm()
+    {
+        if (dean is not null) PopulateForm(dean);
+        editValidated = false;
+        editError = string.Empty;
+        photoError = string.Empty;
+    }
+
+    private async Task OnPhotoChanged(InputFileChangeEventArgs e)
+    {
+        photoError = string.Empty;
+        var file = e.File;
+        if (file.Size > 2 * 1024 * 1024) { photoError = "Image must be under 2 MB."; return; }
+        var allowed = new[] { "image/jpeg", "image/png" };
+        if (!allowed.Contains(file.ContentType)) { photoError = "Only JPG and PNG images are supported."; return; }
+        using var ms = new System.IO.MemoryStream();
+        await file.OpenReadStream(2 * 1024 * 1024).CopyToAsync(ms);
+        previewImageBase64 = Convert.ToBase64String(ms.ToArray());
+        previewImageType = file.ContentType;
+        photoPendingRemoval = false;
+    }
+
+    private void RemovePhoto()
+    {
+        previewImageBase64 = null;
+        previewImageType = null;
+        photoPendingRemoval = true;
+        photoError = string.Empty;
+
+        if (dean is not null)
+        {
+            dean.ProfileImageBase64 = null;
+            dean.ProfileImageType = null;
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task HandleSave()
+    {
+        editValidated = true;
+        editError = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(editForm.FirstName) || string.IsNullOrWhiteSpace(editForm.LastName) ||
+            string.IsNullOrWhiteSpace(editForm.Email))
+            return;
+
+        if (dean is null) return;
+
+        // NEW: server-side guard against picking a department already
+        // owned by a different dean.
+        if (!string.IsNullOrEmpty(editForm.DepartmentId) &&
+            !availableDepartments.Any(d => d.Id == editForm.DepartmentId))
+        {
+            editError = "That department already has a dean assigned. Please choose another.";
+            return;
+        }
+
+        isSaving = true;
+
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.DeanProfiles.FindAsync(dean.Id);
+            if (record is null) { editError = "Dean record not found."; return; }
+
+            var newEmail = editForm.Email.Trim();
+            var emailChanged = !string.Equals(record.Email, newEmail, StringComparison.OrdinalIgnoreCase);
+
+            var identityUser = await UserManager.FindByIdAsync(record.UserId);
+            if (identityUser is null)
+            {
+                editError = "Could not find this dean's login account.";
+                return;
+            }
+
+            if (emailChanged)
+            {
+                var emailResult = await UserManager.SetEmailAsync(identityUser, newEmail);
+                if (!emailResult.Succeeded)
+                {
+                    editError = emailResult.Errors.FirstOrDefault()?.Description ?? "Could not update login email.";
+                    return;
+                }
+
+                var userNameResult = await UserManager.SetUserNameAsync(identityUser, newEmail);
+                if (!userNameResult.Succeeded)
+                {
+                    editError = userNameResult.Errors.FirstOrDefault()?.Description ?? "Could not update login username.";
+                    return;
+                }
+
+                // SetEmailAsync resets EmailConfirmed to false on change. Staff
+                // accounts created by admin skip OTP entirely, so re-confirm
+                // immediately rather than locking the dean out.
+                identityUser.EmailConfirmed = true;
+            }
+
+            identityUser.FullName = $"{editForm.FirstName.Trim()} {editForm.LastName.Trim()}";
+            var updateResult = await UserManager.UpdateAsync(identityUser);
+            if (!updateResult.Succeeded)
+            {
+                editError = updateResult.Errors.FirstOrDefault()?.Description ?? "Could not update account.";
+                return;
+            }
+
+            record.FirstName = editForm.FirstName.Trim();
+            record.MiddleInitial = string.IsNullOrWhiteSpace(editForm.MiddleInitial) ? null : editForm.MiddleInitial.Trim();
+            record.LastName = editForm.LastName.Trim();
+            record.Email = newEmail;
+            record.ContactNo = editForm.ContactNo?.Trim() ?? string.Empty;
+            record.DepartmentId = string.IsNullOrEmpty(editForm.DepartmentId) ? null : editForm.DepartmentId;
+            record.GenderId = string.IsNullOrEmpty(editForm.GenderId) ? null : editForm.GenderId;
+            record.UpdatedAt = DateTime.UtcNow;
+
+            if (!string.IsNullOrEmpty(previewImageBase64))
+            {
+                record.ProfileImageBase64 = previewImageBase64;
+                record.ProfileImageType = previewImageType;
+            }
+            else if (photoPendingRemoval)
+            {
+                record.ProfileImageBase64 = null;
+                record.ProfileImageType = null;
+            }
+
+            await db.SaveChangesAsync();
+
+            dean = await db.DeanProfiles
+                .AsNoTracking()
+                .Where(d => d.Id == Id)
+                .Select(d => new DeanProfile
+                {
+                    Id = d.Id,
+                    UserId = d.UserId,
+                    FirstName = d.FirstName,
+                    MiddleInitial = d.MiddleInitial,
+                    LastName = d.LastName,
+                    Email = d.Email,
+                    ContactNo = d.ContactNo,
+                    DepartmentId = d.DepartmentId,
+                    Department = d.Department == null ? null : new Department { Id = d.Department.Id, Name = d.Department.Name },
+                    GenderId = d.GenderId,
+                    Gender = d.Gender == null ? null : new Gender { Id = d.Gender.Id, Code = d.Gender.Code, Name = d.Gender.Name },
+                    CreatedAt = d.CreatedAt,
+                    UpdatedAt = d.UpdatedAt,
+                    ProfileImageBase64 = null,
+                    ProfileImageType = null
+                })
+                .FirstOrDefaultAsync();
+
+            // Refresh available department list now that this dean's own
+            // department may have changed.
+            var takenByOtherDeans = await db.DeanProfiles
+                .AsNoTracking()
+                .Where(d => d.Id != Id && d.DepartmentId != null)
+                .Select(d => d.DepartmentId!)
+                .ToListAsync();
+            availableDepartments = departments
+                .Where(d => !takenByOtherDeans.Contains(d.Id))
+                .ToList();
+
+            previewImageBase64 = null;
+            previewImageType = null;
+            photoPendingRemoval = false;
+
+            ShowToast(emailChanged
+                ? "Profile saved. Their login email has changed."
+                : "Profile saved successfully.", true);
+            editValidated = false;
+
+            if (dean is not null)
+                await LoadPhotoAsync();
+        }
+        catch (Exception ex) { editError = $"Could not save changes: {ex.Message}"; }
+        finally { isSaving = false; }
+    }
+
+    private async Task ConfirmDelete()
+    {
+        if (dean is null) return;
+        isDeleting = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.DeanProfiles.FindAsync(dean.Id);
+            if (record is not null) { db.DeanProfiles.Remove(record); await db.SaveChangesAsync(); }
+            var u = await UserManager.FindByIdAsync(dean.UserId);
+            if (u is not null) await UserManager.DeleteAsync(u);
+            Nav.NavigateTo("/admin/users/deans");
+        }
+        catch
+        {
+            showDeleteModal = false;
+            ShowToast("Could not delete the dean. Please try again.", false);
+        }
+        finally { isDeleting = false; }
+    }
+
+    private static string GetInitials(string first, string last)
+        => $"{(first.Length > 0 ? first[0] : ' ')}{(last.Length > 0 ? last[0] : ' ')}".ToUpper().Trim();
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+
+    private class EditDeanForm
+    {
+        public string FirstName { get; set; } = string.Empty;
+        public string? MiddleInitial { get; set; }
+        public string LastName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string? ContactNo { get; set; }
+        public string? DepartmentId { get; set; }
+        public string? GenderId { get; set; }
+    }
+}

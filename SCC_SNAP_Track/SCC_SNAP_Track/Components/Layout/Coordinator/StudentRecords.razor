@@ -1,0 +1,386 @@
+﻿@layout CoordinatorLayout
+@page "/coordinator/students"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Coordinator")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Student Records | SNAP TRACK</PageTitle>
+
+<!-- Student detail modal (now a true Bootstrap popup, same pattern as Dean/Admin) -->
+@if (selectedStudent is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);" @onclick="CloseModal">
+        <div class="modal-dialog modal-dialog-centered modal-lg" @onclick:stopPropagation="true">
+            <div class="modal-content">
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title mb-0">@selectedStudent.FullName</h5>
+                    <button type="button" class="btn-close" @onclick="CloseModal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body pt-2">
+                    <div class="d-flex align-items-center gap-3 mb-3">
+                        @if (!string.IsNullOrEmpty(selectedStudent.ProfileImageBase64))
+                        {
+                            <img src="data:@selectedStudent.ProfileImageType;base64,@selectedStudent.ProfileImageBase64"
+                                 class="rounded-circle" style="width:56px;height:56px;object-fit:cover;"
+                                 alt="@selectedStudent.FullName" />
+                        }
+                        else
+                        {
+                            <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white"
+                                 style="width:56px;height:56px;background:#1a2347;font-size:1.1rem;">
+                                @GetInitials(selectedStudent.FirstName, selectedStudent.LastName)
+                            </div>
+                        }
+                        <div>
+                            <h6 class="fw-bold mb-0">@selectedStudent.StudentNo</h6>
+                            <p class="text-muted small mb-0">@selectedStudent.Email</p>
+                        </div>
+                        <span class="badge @GetOjtStatusBadge(selectedStudent.OjtStatus) ms-auto">@selectedStudent.OjtStatus</span>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small mb-1">Contact No.</label>
+                            <p class="fw-semibold mb-0">@(string.IsNullOrWhiteSpace(selectedStudent.ContactNo) ? "—" : selectedStudent.ContactNo)</p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small mb-1">Program</label>
+                            <p class="fw-semibold mb-0">@(selectedStudent.Program?.Name ?? "—")</p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small mb-1">Academic Year</label>
+                            <p class="fw-semibold mb-0">@(selectedStudent.AcademicYear?.Label ?? "—")</p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small mb-1">Section</label>
+                            <p class="fw-semibold mb-0">@(string.IsNullOrWhiteSpace(selectedStudent.Section) ? "—" : selectedStudent.Section)</p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small mb-1">Company</label>
+                            <p class="fw-semibold mb-0">@(selectedStudent.Company?.CompanyName ?? "Not yet assigned")</p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small mb-1">Status</label>
+                            <p class="mb-0"><span class="badge @GetOjtStatusBadge(selectedStudent.OjtStatus)">@selectedStudent.OjtStatus</span></p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small mb-1">Start Date</label>
+                            <p class="fw-semibold mb-0">@(selectedStudent.OjtStartDate?.ToString("MMM d, yyyy") ?? "—")</p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small mb-1">End Date</label>
+                            <p class="fw-semibold mb-0">@(selectedStudent.OjtEndDate?.ToString("MMM d, yyyy") ?? "—")</p>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label text-muted small mb-1">
+                                Hours Progress
+                                <span class="text-dark fw-semibold">
+                                    (@selectedStudent.HoursCompleted / @selectedStudent.HoursRequired hrs)
+                                </span>
+                            </label>
+                            <div class="progress" style="height:10px;">
+                                <div class="progress-bar" role="progressbar"
+                                     style="@GetProgressBarStyle(selectedStudent)"
+                                     aria-valuenow="@GetProgressPercent(selectedStudent)" aria-valuemin="0" aria-valuemax="100">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button class="btn btn-outline-secondary" @onclick="CloseModal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-people" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Department</p>
+                <h1 class="h3 mb-1">Student Records</h1>
+                <p class="text-muted mb-0">
+                    @if (!string.IsNullOrEmpty(departmentName))
+                    {
+                        <span>Students enrolled under @departmentName.</span>
+                    }
+                    else
+                    {
+                        <span>View all students under your assigned department.</span>
+                    }
+                </p>
+            </div>
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="p-5 text-center text-muted">
+            <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+            Loading student records…
+        </div>
+    }
+    else if (!hasDepartment)
+    {
+        <div class="panel p-5 text-center text-muted">
+            <i class="bi bi-diagram-3 d-block mb-2" style="font-size:2.5rem;"></i>
+            <p class="mb-0">You have not been assigned to a department yet. Contact the administrator.</p>
+        </div>
+    }
+    else
+    {
+        <!-- Quick stats -->
+        <div class="row g-3 mb-3">
+            <div class="col-6 col-xl-3">
+                <div class="panel py-3 text-center">
+                    <p class="text-muted mb-1 small">Total Students</p>
+                    <h3 class="mb-0">@allStudents.Count</h3>
+                </div>
+            </div>
+            <div class="col-6 col-xl-3">
+                <div class="panel py-3 text-center">
+                    <p class="text-muted mb-1 small">Active</p>
+                    <h3 class="mb-0 text-success">@allStudents.Count(s => s.OjtStatus == "Active")</h3>
+                </div>
+            </div>
+            <div class="col-6 col-xl-3">
+                <div class="panel py-3 text-center">
+                    <p class="text-muted mb-1 small">Pending</p>
+                    <h3 class="mb-0 text-warning">@allStudents.Count(s => s.OjtStatus == "Pending")</h3>
+                </div>
+            </div>
+            <div class="col-6 col-xl-3">
+                <div class="panel py-3 text-center">
+                    <p class="text-muted mb-1 small">Completed</p>
+                    <h3 class="mb-0 text-secondary">@allStudents.Count(s => s.OjtStatus == "Completed")</h3>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2 class="h5 mb-1 section-title">
+                        <i class="bi bi-people" aria-hidden="true"></i>
+                        <span>Students</span>
+                    </h2>
+                    <p class="text-muted mb-0">Search and filter students in your department.</p>
+                </div>
+            </div>
+
+            <div class="row g-2 mb-3">
+                <div class="col-md-5">
+                    <input class="form-control" type="search" placeholder="Search by name or student no…"
+                           @bind="searchText" @bind:event="oninput" />
+                </div>
+                <div class="col-md-4">
+                    <select class="form-select" @bind="programFilter">
+                        <option value="">All programs</option>
+                        @foreach (var p in programOptions)
+                        {
+                            <option value="@p.Id">@p.Code</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <select class="form-select" @bind="statusFilter">
+                        <option value="">All statuses</option>
+                        <option value="Pending">Pending</option>
+                        <option value="Active">Active</option>
+                        <option value="Completed">Completed</option>
+                    </select>
+                </div>
+            </div>
+
+            @if (filteredStudents.Count == 0)
+            {
+                <div class="text-center text-muted py-4">
+                    <i class="bi bi-person-slash d-block mb-2" style="font-size:1.8rem;"></i>
+                    <p class="mb-0 small">No students match your filters.</p>
+                </div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Student</th>
+                                <th>Program</th>
+                                <th>Section</th>
+                                <th>Hours</th>
+                                <th>Company</th>
+                                <th>Status</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var s in pagedStudents)
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white flex-shrink-0"
+                                                 style="width:36px;height:36px;background:#1a2347;font-size:.8rem;">
+                                                @GetInitials(s.FirstName, s.LastName)
+                                            </div>
+                                            <div>
+                                                <p class="fw-semibold mb-0 small">@s.FullName</p>
+                                                <p class="text-muted mb-0" style="font-size:.75rem;">@s.StudentNo</p>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td class="small">@(s.Program?.Code ?? "—")</td>
+                                    <td class="small">@(string.IsNullOrWhiteSpace(s.Section) ? "—" : s.Section)</td>
+                                    <td class="small">@s.HoursCompleted / @s.HoursRequired</td>
+                                    <td class="small">@(s.Company?.CompanyName ?? "Unassigned")</td>
+                                    <td><span class="badge @GetOjtStatusBadge(s.OjtStatus)">@s.OjtStatus</span></td>
+                                    <td class="text-end">
+                                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => ViewStudent(s)">
+                                            <i class="bi bi-eye"></i> View
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="d-flex justify-content-between align-items-center mt-3">
+                    <p class="text-muted small mb-0">
+                        Showing @(((currentPage - 1) * pageSize) + 1)–@Math.Min(currentPage * pageSize, filteredStudents.Count) of @filteredStudents.Count
+                    </p>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-outline-secondary btn-sm" disabled="@(currentPage <= 1)" @onclick="() => currentPage--">
+                            <i class="bi bi-chevron-left"></i> Prev
+                        </button>
+                        <button class="btn btn-outline-secondary btn-sm" disabled="@(currentPage >= totalPages)" @onclick="() => currentPage++">
+                            Next <i class="bi bi-chevron-right"></i>
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private List<StudentProfile> allStudents = [];
+    private List<AcademicProgram> programOptions = [];
+    private bool isLoading = true;
+    private bool hasDepartment = true;
+    private string? departmentName;
+    private string? coordinatorDepartmentId;
+
+    private string searchText = string.Empty;
+    private string programFilter = string.Empty;
+    private string statusFilter = string.Empty;
+
+    private int currentPage = 1;
+    private const int pageSize = 10;
+
+    private StudentProfile? selectedStudent;
+
+    private List<StudentProfile> filteredStudents => allStudents
+        .Where(s => string.IsNullOrWhiteSpace(searchText)
+            || s.FullName.Contains(searchText, StringComparison.OrdinalIgnoreCase)
+            || s.StudentNo.Contains(searchText, StringComparison.OrdinalIgnoreCase))
+        .Where(s => string.IsNullOrEmpty(programFilter) || s.ProgramId == programFilter)
+        .Where(s => string.IsNullOrEmpty(statusFilter) || s.OjtStatus == statusFilter)
+        .ToList();
+
+    private int totalPages => Math.Max(1, (int)Math.Ceiling(filteredStudents.Count / (double)pageSize));
+
+    private List<StudentProfile> pagedStudents => filteredStudents
+        .Skip((currentPage - 1) * pageSize)
+        .Take(pageSize)
+        .ToList();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            var coordinator = await db.CoordinatorProfiles
+                .AsNoTracking()
+                .Include(c => c.Department)
+                .Where(c => c.UserId == appUser.Id)
+                .FirstOrDefaultAsync();
+
+            coordinatorDepartmentId = coordinator?.DepartmentId;
+            departmentName = coordinator?.Department?.Name;
+            hasDepartment = !string.IsNullOrEmpty(coordinatorDepartmentId);
+
+            if (!hasDepartment) return;
+
+            allStudents = await db.StudentProfiles
+                .AsNoTracking()
+                .Include(s => s.Program)
+                .Include(s => s.AcademicYear)
+                .Include(s => s.Company)
+                .Where(s => s.Program != null && s.Program.DepartmentId == coordinatorDepartmentId)
+                .OrderBy(s => s.LastName)
+                .ToListAsync();
+
+            programOptions = await db.Programs
+                .AsNoTracking()
+                .Where(p => p.DepartmentId == coordinatorDepartmentId)
+                .OrderBy(p => p.Code)
+                .ToListAsync();
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ViewStudent(StudentProfile s) => selectedStudent = s;
+    private void CloseModal() => selectedStudent = null;
+
+    private static string GetInitials(string first, string last)
+        => $"{(first.Length > 0 ? first[0] : ' ')}{(last.Length > 0 ? last[0] : ' ')}".ToUpper().Trim();
+
+    private static string GetOjtStatusBadge(string status) => status switch
+    {
+        "Active" => "text-bg-success",
+        "Pending" => "text-bg-warning",
+        "Completed" => "text-bg-secondary",
+        _ => "text-bg-light"
+    };
+
+    // Progress % and full style built here (in C#) instead of inline in the
+    // markup — this is what removes the "Unexpected character sequence in
+    // property value" warning, since VS's style-attribute parser can't
+    // reliably interpret a raw @expr followed directly by "%" in CSS text.
+    private static int GetProgressPercent(StudentProfile s)
+        => s.HoursRequired <= 0 ? 0 : Math.Min(100, (int)Math.Round(s.HoursCompleted * 100.0 / s.HoursRequired));
+
+    private static string GetProgressBarStyle(StudentProfile s)
+        => $"width:{GetProgressPercent(s)}%; background:#1a2347;";
+}

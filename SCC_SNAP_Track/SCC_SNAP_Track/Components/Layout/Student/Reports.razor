@@ -1,0 +1,362 @@
+﻿@layout StudentLayout
+@page "/student/reports"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@using System.Security.Claims
+@using SCC_SNAP_Track.Services
+@attribute [Authorize(Roles = "Student")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject ReportPdfService ReportPdf
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>Reports | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-file-earmark-bar-graph" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Attendance</p>
+                <h1 class="h3 mb-1">Reports</h1>
+                <p class="text-muted mb-0">Summary of your rendered OJT hours per period.</p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2">
+            <select class="form-select form-select-sm" style="max-width:140px;" @bind="selectedMonth" @bind:after="LoadAsync">
+                @for (int m = 1; m <= 12; m++)
+                {
+                    var mCopy = m;
+                    <option value="@mCopy">@System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(mCopy)</option>
+                }
+            </select>
+            <select class="form-select form-select-sm" style="max-width:110px;" @bind="selectedYear" @bind:after="LoadAsync">
+                @for (int y = DateTime.Today.Year; y >= DateTime.Today.Year - 3; y--)
+                {
+                    var yCopy = y;
+                    <option value="@yCopy">@yCopy</option>
+                }
+            </select>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    @if (isLoading)
+    {
+        <div class="panel mt-3">
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading…
+            </div>
+        </div>
+    }
+    else if (student is null)
+    {
+        <div class="panel p-5 text-center text-muted mt-3">
+            <i class="bi bi-person-slash d-block mb-2" style="font-size:2.5rem;"></i>
+            <p class="mb-0">Could not find your student record. Please contact your coordinator or admin.</p>
+        </div>
+    }
+    else
+    {
+        <div class="row g-3 mt-1">
+            <div class="col-6 col-md-3">
+                <div class="metric-card metric-primary">
+                    <div class="metric-top">
+                        <span class="metric-label">Hours This Period</span>
+                        <span class="metric-icon"><i class="bi bi-clock-history" aria-hidden="true"></i></span>
+                    </div>
+                    <div class="metric-value">@periodHours.ToString("0.##")</div>
+                    <div class="metric-meta">rendered</div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="metric-card metric-success">
+                    <div class="metric-top">
+                        <span class="metric-label">Present Days</span>
+                        <span class="metric-icon"><i class="bi bi-calendar-check" aria-hidden="true"></i></span>
+                    </div>
+                    <div class="metric-value">@presentDays</div>
+                    <div class="metric-meta">this period</div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="metric-card metric-warning">
+                    <div class="metric-top">
+                        <span class="metric-label">Absent Days</span>
+                        <span class="metric-icon"><i class="bi bi-calendar-x" aria-hidden="true"></i></span>
+                    </div>
+                    <div class="metric-value">@absentDays</div>
+                    <div class="metric-meta">weekdays, est.</div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="metric-card metric-primary">
+                    <div class="metric-top">
+                        <span class="metric-label">Overall Progress</span>
+                        <span class="metric-icon"><i class="bi bi-graph-up" aria-hidden="true"></i></span>
+                    </div>
+                    <div class="metric-value">@progressPct%</div>
+                    <div class="metric-meta">@student.HoursCompleted / @student.HoursRequired hrs</div>
+                </div>
+            </div>
+        </div>
+
+        <section class="panel mt-3">
+            <div class="panel-header">
+                <div>
+                    <h2 class="h5 mb-1 section-title">
+                        <i class="bi bi-file-earmark-text" aria-hidden="true"></i>
+                        <span>@System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(selectedMonth) @selectedYear Summary</span>
+                    </h2>
+                    <p class="text-muted mb-0">Downloadable OJT hours summary for this period.</p>
+                    @if (!periodHasEnded)
+                    {
+                        <p class="text-warning small mb-0 mt-1">
+                            <i class="bi bi-info-circle me-1"></i>
+                            Report can only be generated after this period ends, so all days are counted.
+                        </p>
+                    }
+                </div>
+                <button class="btn btn-primary btn-sm" @onclick="GenerateAndDownload" disabled="@(generating || !periodHasEnded)">
+                    @if (generating)
+                    {
+                        <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                        <span>Generating…</span>
+                    }
+                    else
+                    {
+                        <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>
+                        <span>Generate &amp; Download Report</span>
+                    }
+                </button>
+            </div>
+
+            @if (pastReports.Count == 0)
+            {
+                <div class="p-4 text-center text-muted">
+                    <i class="bi bi-file-earmark-x d-block mb-2" style="font-size:1.5rem;"></i>
+                    <p class="mb-0">No reports generated yet.</p>
+                </div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Period</th>
+                                <th>Hours Rendered</th>
+                                <th>Present Days</th>
+                                <th>Absent Days</th>
+                                <th>Generated On</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in pastReports)
+                            {
+                                <tr>
+                                    <td>@r.Period</td>
+                                    <td>@r.TotalHoursRendered.ToString("0.##") hrs</td>
+                                    <td>@r.TotalPresentDays</td>
+                                    <td>@r.TotalAbsentDays</td>
+                                    <td>@r.DateCreated.ToLocalTime().ToString("MMM d, yyyy")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private StudentProfile? student;
+    private int selectedMonth = DateTime.Today.Month;
+    private int selectedYear = DateTime.Today.Year;
+
+    private double periodHours;
+    private int presentDays;
+    private int absentDays;
+    private double progressPct;
+
+    private List<Report> pastReports = [];
+
+    private bool isLoading = true;
+    private bool generating;
+    private bool _dataLoaded;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    // Report can only be generated once the selected month/year period
+    // has fully ended — prevents partial/mid-month absent-day miscounts.
+    private bool periodHasEnded =>
+        new DateTime(selectedYear, selectedMonth, 1).AddMonths(1).AddDays(-1) < DateTime.Today;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_dataLoaded)
+        {
+            _dataLoaded = true;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            student = await db.StudentProfiles
+                .AsNoTracking()
+                .Include(s => s.Program)
+                .Include(s => s.Company)
+                .FirstOrDefaultAsync(s => s.UserId == appUser.Id);
+
+            if (student is null) return;
+
+            var periodStart = new DateTime(selectedYear, selectedMonth, 1);
+            var periodEnd = periodStart.AddMonths(1).AddDays(-1);
+
+            var records = await db.AttendanceRecords
+                .AsNoTracking()
+                .Where(a => a.StudentProfileId == student.Id
+                    && a.Date >= periodStart && a.Date <= periodEnd)
+                .ToListAsync();
+
+            periodHours = records.Sum(r => r.TotalHours);
+            presentDays = records.Select(r => r.Date).Distinct().Count();
+
+            var effectiveEnd = periodEnd < DateTime.Today ? periodEnd : DateTime.Today;
+            var weekdaysElapsed = 0;
+            for (var d = periodStart; d <= effectiveEnd; d = d.AddDays(1))
+                if (d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday)
+                    weekdaysElapsed++;
+            absentDays = Math.Max(0, weekdaysElapsed - presentDays);
+
+            progressPct = student.HoursRequired > 0
+                ? Math.Min(100, Math.Round((double)student.HoursCompleted / student.HoursRequired * 100, 1))
+                : 0;
+
+            pastReports = await db.Reports
+                .AsNoTracking()
+                .Where(r => r.StudentProfileId == student.Id)
+                .OrderByDescending(r => r.DateCreated)
+                .Take(12)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not load report data: {ex.Message}", false);
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task GenerateAndDownload()
+    {
+        if (student is null) return;
+
+        if (!periodHasEnded)
+        {
+            ShowToast("Reports can only be generated after the period has ended.", false);
+            return;
+        }
+
+        generating = true;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var userId = authState.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? string.Empty;
+
+            var periodStart = new DateTime(selectedYear, selectedMonth, 1);
+            var periodEnd = periodStart.AddMonths(1).AddDays(-1);
+            var periodLabel = periodStart.ToString("MMMM yyyy");
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            var report = new Report
+            {
+                StudentProfileId = student.Id,
+                GeneratedByUserId = userId,
+                TotalHoursRendered = periodHours,
+                TotalPresentDays = presentDays,
+                TotalAbsentDays = absentDays,
+                ReportType = "Monthly",
+                Period = periodLabel,
+                DateCreated = DateTime.UtcNow
+            };
+            db.Reports.Add(report);
+            await db.SaveChangesAsync();
+
+            var pdfBytes = ReportPdf.GeneratePdf(student, periodStart, periodEnd, periodHours, presentDays, absentDays);
+            var fileName = $"Report_{student.LastName}_{periodStart:MMMM yyyy}.pdf".Replace(" ", "_");
+
+            using var stream = new MemoryStream(pdfBytes);
+            using var streamRef = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("downloadFileFromStream", fileName, streamRef);
+
+            pastReports.Insert(0, report);
+            ShowToast("Report generated and downloaded successfully.", true);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not generate report: {ex.Message}", false);
+        }
+        finally
+        {
+            generating = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+}

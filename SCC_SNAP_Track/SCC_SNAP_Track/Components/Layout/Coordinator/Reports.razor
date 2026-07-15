@@ -1,0 +1,369 @@
+﻿@layout CoordinatorLayout
+@page "/coordinator/reports"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Coordinator")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Reports | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Department</p>
+                <h1 class="h3 mb-1">Reports</h1>
+                <p class="text-muted mb-0">Generate and review OJT hours reports for your department's students.</p>
+            </div>
+        </div>
+        <button class="btn btn-primary" @onclick="OpenGenerate" disabled="@(!hasDepartment)">
+            <i class="bi bi-plus-lg me-1"></i> Generate Report
+        </button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mb-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    @if (isLoading)
+    {
+        <div class="p-5 text-center text-muted">
+            <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+            Loading reports…
+        </div>
+    }
+    else if (!hasDepartment)
+    {
+        <div class="panel p-5 text-center text-muted">
+            <i class="bi bi-diagram-3 d-block mb-2" style="font-size:2.5rem;"></i>
+            <p class="mb-0">You have not been assigned to a department yet. Contact the administrator.</p>
+        </div>
+    }
+    else
+    {
+        <div class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2 class="h5 mb-1 section-title">
+                        <i class="bi bi-file-earmark-bar-graph" aria-hidden="true"></i>
+                        <span>Generated Reports</span>
+                    </h2>
+                    <p class="text-muted mb-0">Reports created for students in your department.</p>
+                </div>
+            </div>
+
+            <div class="row g-2 mb-3">
+                <div class="col-md-6">
+                    <input class="form-control" type="search" placeholder="Search by student name…"
+                           @bind="searchText" @bind:event="oninput" />
+                </div>
+                <div class="col-md-6">
+                    <select class="form-select" @bind="typeFilter">
+                        <option value="">All types</option>
+                        <option value="Daily">Daily</option>
+                        <option value="Weekly">Weekly</option>
+                        <option value="Monthly">Monthly</option>
+                        <option value="Final">Final</option>
+                    </select>
+                </div>
+            </div>
+
+            @if (filteredReports.Count == 0)
+            {
+                <div class="text-center text-muted py-4">
+                    <i class="bi bi-file-earmark-x d-block mb-2" style="font-size:1.8rem;"></i>
+                    <p class="mb-0 small">No reports found. Generate one to get started.</p>
+                </div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Student</th>
+                                <th>Type</th>
+                                <th>Period</th>
+                                <th>Hours Rendered</th>
+                                <th>Present</th>
+                                <th>Absent</th>
+                                <th>Created</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in filteredReports)
+                            {
+                                <tr>
+                                    <td>
+                                        <p class="fw-semibold mb-0 small">@(r.Student?.FullName ?? "—")</p>
+                                        <p class="text-muted mb-0" style="font-size:.75rem;">@(r.Student?.StudentNo ?? "")</p>
+                                    </td>
+                                    <td><span class="badge @GetTypeBadge(r.ReportType)">@r.ReportType</span></td>
+                                    <td class="small">@r.Period</td>
+                                    <td class="small">@r.TotalHoursRendered.ToString("0.0")</td>
+                                    <td class="small">@r.TotalPresentDays</td>
+                                    <td class="small">@r.TotalAbsentDays</td>
+                                    <td class="small">@r.DateCreated.ToLocalTime().ToString("MMM d, yyyy")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@if (isGenerateOpen)
+{
+    <div class="modal-backdrop-custom" @onclick="CloseGenerate">
+        <div class="modal-box" @onclick:stopPropagation="true">
+            <div class="d-flex justify-content-between align-items-start mb-3">
+                <h2 class="h5 mb-0">Generate Report</h2>
+                <button class="btn-close" @onclick="CloseGenerate" aria-label="Close"></button>
+            </div>
+
+            @if (!string.IsNullOrEmpty(generateError))
+            {
+                <div class="alert alert-danger py-2 small mb-3">@generateError</div>
+            }
+
+            <div class="row g-3">
+                <div class="col-12">
+                    <label class="form-label">Student <span class="text-danger">*</span></label>
+                    <select class="form-select" @bind="genStudentId">
+                        <option value="0">— Select a student —</option>
+                        @foreach (var s in departmentStudents)
+                        {
+                            <option value="@s.Id">@s.FullName (@s.StudentNo)</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Report Type <span class="text-danger">*</span></label>
+                    <select class="form-select" @bind="genReportType">
+                        <option value="Daily">Daily</option>
+                        <option value="Weekly">Weekly</option>
+                        <option value="Monthly">Monthly</option>
+                        <option value="Final">Final</option>
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Period Label <span class="text-danger">*</span></label>
+                    <input class="form-control" type="text" placeholder="e.g. June 2026" @bind="genPeriod" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Start Date <span class="text-danger">*</span></label>
+                    <input class="form-control" type="date" @bind="genStartDate" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">End Date <span class="text-danger">*</span></label>
+                    <input class="form-control" type="date" @bind="genEndDate" />
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-end gap-2 mt-4">
+                <button class="btn btn-outline-secondary" @onclick="CloseGenerate" disabled="@isGenerating">Cancel</button>
+                <button class="btn btn-primary" @onclick="GenerateReport" disabled="@isGenerating">
+                    @if (isGenerating)
+                    {
+                        <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                        <span>Generating…</span>
+                    }
+                    else
+                    {
+                        <span>Generate</span>
+                    }
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<Report> allReports = [];
+    private List<StudentProfile> departmentStudents = [];
+    private bool isLoading = true;
+    private bool hasDepartment = true;
+    private string? coordinatorDepartmentId;
+    private string? currentUserId;
+
+    private string searchText = string.Empty;
+    private string typeFilter = string.Empty;
+
+    private bool isGenerateOpen;
+    private bool isGenerating;
+    private string generateError = string.Empty;
+    private int genStudentId;
+    private string genReportType = "Monthly";
+    private string genPeriod = string.Empty;
+    private DateTime genStartDate = DateTime.Today.AddDays(-30);
+    private DateTime genEndDate = DateTime.Today;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    private List<Report> filteredReports => allReports
+        .Where(r => string.IsNullOrWhiteSpace(searchText)
+            || (r.Student?.FullName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false))
+        .Where(r => string.IsNullOrEmpty(typeFilter) || r.ReportType == typeFilter)
+        .OrderByDescending(r => r.DateCreated)
+        .ToList();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) return;
+            currentUserId = appUser.Id;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            var coordinator = await db.CoordinatorProfiles
+                .AsNoTracking()
+                .Where(c => c.UserId == appUser.Id)
+                .FirstOrDefaultAsync();
+
+            coordinatorDepartmentId = coordinator?.DepartmentId;
+            hasDepartment = !string.IsNullOrEmpty(coordinatorDepartmentId);
+            if (!hasDepartment) return;
+
+            // NOTE: assumes AcademicProgram has a DepartmentId FK linking it to Department.
+            departmentStudents = await db.StudentProfiles
+                .AsNoTracking()
+                .Where(s => s.Program != null && s.Program.Id == coordinatorDepartmentId)
+                .OrderBy(s => s.LastName)
+                .ToListAsync();
+
+            var studentIds = departmentStudents.Select(s => s.Id).ToList();
+
+            allReports = await db.Reports
+                .AsNoTracking()
+                .Include(r => r.Student)
+                .Where(r => studentIds.Contains(r.StudentProfileId))
+                .OrderByDescending(r => r.DateCreated)
+                .ToListAsync();
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenGenerate()
+    {
+        generateError = string.Empty;
+        genStudentId = 0;
+        genReportType = "Monthly";
+        genPeriod = string.Empty;
+        genStartDate = DateTime.Today.AddDays(-30);
+        genEndDate = DateTime.Today;
+        isGenerateOpen = true;
+    }
+
+    private void CloseGenerate() => isGenerateOpen = false;
+
+    private async Task GenerateReport()
+    {
+        generateError = string.Empty;
+
+        if (genStudentId == 0) { generateError = "Please select a student."; return; }
+        if (string.IsNullOrWhiteSpace(genPeriod)) { generateError = "Please provide a period label."; return; }
+        if (genEndDate < genStartDate) { generateError = "End date must be after the start date."; return; }
+
+        isGenerating = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            var attendance = await db.AttendanceRecords
+                .AsNoTracking()
+                .Where(a => a.StudentProfileId == genStudentId
+                    && a.Date >= genStartDate && a.Date <= genEndDate)
+                .ToListAsync();
+
+            var totalHours = attendance.Sum(a => a.TotalHours);
+            var presentDays = attendance.Select(a => a.Date.Date).Distinct().Count();
+            var totalDaysInRange = (genEndDate.Date - genStartDate.Date).Days + 1;
+            var absentDays = Math.Max(0, totalDaysInRange - presentDays);
+
+            var report = new Report
+            {
+                StudentProfileId = genStudentId,
+                GeneratedByUserId = currentUserId ?? string.Empty,
+                TotalHoursRendered = totalHours,
+                TotalPresentDays = presentDays,
+                TotalAbsentDays = absentDays,
+                ReportType = genReportType,
+                Period = genPeriod.Trim(),
+                DateCreated = DateTime.UtcNow
+            };
+
+            db.Reports.Add(report);
+            await db.SaveChangesAsync();
+
+            isGenerateOpen = false;
+            ShowToast("Report generated successfully.", true);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            generateError = $"Could not generate report: {ex.Message}";
+        }
+        finally { isGenerating = false; }
+    }
+
+    private static string GetTypeBadge(string type) => type switch
+    {
+        "Daily" => "text-bg-info",
+        "Weekly" => "text-bg-primary",
+        "Monthly" => "text-bg-dark",
+        "Final" => "text-bg-success",
+        _ => "text-bg-light"
+    };
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+}

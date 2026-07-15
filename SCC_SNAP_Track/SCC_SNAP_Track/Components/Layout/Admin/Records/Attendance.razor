@@ -1,0 +1,464 @@
+﻿@layout AdminLayout
+@page "/admin/records/attendance"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+
+<PageTitle>Attendance Records | SNAP TRACK</PageTitle>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     DETAIL MODAL
+════════════════════════════════════════════════════════════════ -->
+@if (viewingRecord is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+
+                <div class="modal-header border-0 pb-0">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="page-icon" style="width:36px;height:36px;font-size:1rem;">
+                            <i class="bi bi-clock-history" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <p class="eyebrow mb-0" style="font-size:.7rem;">Attendance</p>
+                            <h5 class="modal-title mb-0">
+                                @(viewingRecord.Student?.FirstName) @(viewingRecord.Student?.LastName)
+                                — @viewingRecord.Date.ToString("MMM d, yyyy")
+                            </h5>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="CloseDetail" aria-label="Close"></button>
+                </div>
+
+                <div class="modal-body pt-3">
+
+                    <!-- Time info -->
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-3">
+                            <div class="p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">AM In / Out</p>
+                                <p class="fw-semibold mb-0 small">
+                                    @(viewingRecord.AmTimeIn?.ToLocalTime().ToString("hh:mm tt") ?? "—")
+                                    – @(viewingRecord.AmTimeOut?.ToLocalTime().ToString("hh:mm tt") ?? "—")
+                                </p>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">PM In / Out</p>
+                                <p class="fw-semibold mb-0 small">
+                                    @(viewingRecord.PmTimeIn?.ToLocalTime().ToString("hh:mm tt") ?? "—")
+                                    – @(viewingRecord.PmTimeOut?.ToLocalTime().ToString("hh:mm tt") ?? "—")
+                                </p>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">Total Hours</p>
+                                <p class="fw-semibold mb-0">@viewingRecord.TotalHours.ToString("F2") hrs</p>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                                <p class="text-muted small mb-1">Coverage</p>
+                                <p class="fw-semibold mb-0">
+                                    <span class="badge @CompletionBadge(viewingRecord)">@CompletionLabel(viewingRecord)</span>
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-success d-flex align-items-start gap-2 py-2 mb-3">
+                        <i class="bi bi-shield-check flex-shrink-0 mt-1"></i>
+                        <span class="small">
+                            Every punch shown here already passed the geofence check at the moment it was
+                            captured — there is nothing left to approve or reject at this level.
+                        </span>
+                    </div>
+
+                    <!-- Photos -->
+                    <div class="row g-3">
+                        <div class="col-md-6 col-lg-3">
+                            <p class="fw-semibold small mb-2"><i class="bi bi-camera me-1"></i>AM In</p>
+                            @if (!string.IsNullOrEmpty(viewingRecord.AmTimeInImageBase64))
+                            {
+                                <img src="data:@(viewingRecord.AmTimeInImageType ?? "image/jpeg");base64,@viewingRecord.AmTimeInImageBase64"
+                                     class="img-fluid rounded border" alt="AM time-in photo"
+                                     style="max-height:200px;object-fit:cover;width:100%;" />
+                            }
+                            else
+                            {
+                                <div class="rounded border d-flex align-items-center justify-content-center text-muted"
+                                     style="height:120px;background:var(--bs-tertiary-bg);">
+                                    <span class="small">No photo</span>
+                                </div>
+                            }
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <p class="fw-semibold small mb-2"><i class="bi bi-camera me-1"></i>AM Out</p>
+                            @if (!string.IsNullOrEmpty(viewingRecord.AmTimeOutImageBase64))
+                            {
+                                <img src="data:@(viewingRecord.AmTimeOutImageType ?? "image/jpeg");base64,@viewingRecord.AmTimeOutImageBase64"
+                                     class="img-fluid rounded border" alt="AM time-out photo"
+                                     style="max-height:200px;object-fit:cover;width:100%;" />
+                            }
+                            else
+                            {
+                                <div class="rounded border d-flex align-items-center justify-content-center text-muted"
+                                     style="height:120px;background:var(--bs-tertiary-bg);">
+                                    <span class="small">No photo</span>
+                                </div>
+                            }
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <p class="fw-semibold small mb-2"><i class="bi bi-camera me-1"></i>PM In</p>
+                            @if (!string.IsNullOrEmpty(viewingRecord.PmTimeInImageBase64))
+                            {
+                                <img src="data:@(viewingRecord.PmTimeInImageType ?? "image/jpeg");base64,@viewingRecord.PmTimeInImageBase64"
+                                     class="img-fluid rounded border" alt="PM time-in photo"
+                                     style="max-height:200px;object-fit:cover;width:100%;" />
+                            }
+                            else
+                            {
+                                <div class="rounded border d-flex align-items-center justify-content-center text-muted"
+                                     style="height:120px;background:var(--bs-tertiary-bg);">
+                                    <span class="small">No photo</span>
+                                </div>
+                            }
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <p class="fw-semibold small mb-2"><i class="bi bi-camera me-1"></i>PM Out</p>
+                            @if (!string.IsNullOrEmpty(viewingRecord.PmTimeOutImageBase64))
+                            {
+                                <img src="data:@(viewingRecord.PmTimeOutImageType ?? "image/jpeg");base64,@viewingRecord.PmTimeOutImageBase64"
+                                     class="img-fluid rounded border" alt="PM time-out photo"
+                                     style="max-height:200px;object-fit:cover;width:100%;" />
+                            }
+                            else
+                            {
+                                <div class="rounded border d-flex align-items-center justify-content-center text-muted"
+                                     style="height:120px;background:var(--bs-tertiary-bg);">
+                                    <span class="small">No photo</span>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Location coordinates -->
+                    @if (HasAnyLocation(viewingRecord))
+                    {
+                        <div class="alert alert-info d-flex align-items-start gap-2 py-2 mt-3 mb-0">
+                            <i class="bi bi-geo-alt flex-shrink-0 mt-1"></i>
+                            <div class="small">
+                                @if (viewingRecord.AmTimeInLatitude.HasValue)
+                                {
+                                    <div><strong>AM In:</strong> @viewingRecord.AmTimeInLatitude?.ToString("F6"), @viewingRecord.AmTimeInLongitude?.ToString("F6")</div>
+                                }
+                                @if (viewingRecord.AmTimeOutLatitude.HasValue)
+                                {
+                                    <div><strong>AM Out:</strong> @viewingRecord.AmTimeOutLatitude?.ToString("F6"), @viewingRecord.AmTimeOutLongitude?.ToString("F6")</div>
+                                }
+                                @if (viewingRecord.PmTimeInLatitude.HasValue)
+                                {
+                                    <div><strong>PM In:</strong> @viewingRecord.PmTimeInLatitude?.ToString("F6"), @viewingRecord.PmTimeInLongitude?.ToString("F6")</div>
+                                }
+                                @if (viewingRecord.PmTimeOutLatitude.HasValue)
+                                {
+                                    <div><strong>PM Out:</strong> @viewingRecord.PmTimeOutLatitude?.ToString("F6"), @viewingRecord.PmTimeOutLongitude?.ToString("F6")</div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="modal-footer border-0 pt-0">
+                    <button class="btn btn-outline-secondary" @onclick="CloseDetail">Close</button>
+                </div>
+
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     MAIN PAGE
+════════════════════════════════════════════════════════════════ -->
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-clock-history" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Records</p>
+                <h1 class="h3 mb-1">Attendance Records</h1>
+                <p class="text-muted mb-0">
+                    Full log of student attendance punches. Every entry was already verified against
+                    the student's registered location the moment it was captured.
+                </p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2 flex-wrap">
+            <input class="form-control form-control-sm" style="max-width:200px;"
+                   type="search" placeholder="Search student…"
+                   value="@searchTerm" @oninput="OnSearchChanged" />
+            <select class="form-select form-select-sm" style="max-width:150px;" @bind="coverageFilter" @bind:after="ApplyFilter">
+                <option value="">All Coverage</option>
+                <option value="Complete">Complete</option>
+                <option value="Partial">Partial</option>
+                <option value="In Progress">In Progress</option>
+            </select>
+        </div>
+    </div>
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>All Attendance Logs</span>
+                </h2>
+                <p class="text-muted mb-0">@filtered.Count of @items.Count entries.</p>
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading attendance records…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (filtered.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-clock-history d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">@(items.Count == 0 ? "No attendance records yet." : "No records match your filter.")</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Student</th>
+                            <th scope="col">Date</th>
+                            <th scope="col">AM In</th>
+                            <th scope="col">AM Out</th>
+                            <th scope="col">PM In</th>
+                            <th scope="col">PM Out</th>
+                            <th scope="col">Hours</th>
+                            <th scope="col">Coverage</th>
+                            <th scope="col" class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var rec in pagedItems)
+                        {
+                            <tr>
+                                <td>
+                                    <div>
+                                        <p class="fw-semibold mb-0 small">@rec.Student?.FirstName @rec.Student?.LastName</p>
+                                        <p class="text-muted mb-0" style="font-size:.75rem;">@rec.Student?.StudentNo</p>
+                                    </div>
+                                </td>
+                                <td class="small">@rec.Date.ToString("MMM d, yyyy")</td>
+                                <td class="small">@(rec.AmTimeIn?.ToLocalTime().ToString("hh:mm tt") ?? "—")</td>
+                                <td class="small">@(rec.AmTimeOut?.ToLocalTime().ToString("hh:mm tt") ?? "—")</td>
+                                <td class="small">@(rec.PmTimeIn?.ToLocalTime().ToString("hh:mm tt") ?? "—")</td>
+                                <td class="small">@(rec.PmTimeOut?.ToLocalTime().ToString("hh:mm tt") ?? "—")</td>
+                                <td class="small">@rec.TotalHours.ToString("F2")</td>
+                                <td>
+                                    <span class="badge @CompletionBadge(rec)">@CompletionLabel(rec)</span>
+                                </td>
+                                <td class="text-end">
+                                    <button class="btn btn-light btn-sm" @onclick="() => OpenDetail(rec)">
+                                        <i class="bi bi-eye me-1"></i> View
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3">
+                    <p class="text-muted small mb-0">
+                        Showing @(filtered.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, filtered.Count)
+                        of @filtered.Count entries
+                    </p>
+                    <nav aria-label="Attendance pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pn = p;
+                                <li class="page-item @(pn == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pn)" @onclick:preventDefault="true">@pn</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<AttendanceRecord> items = [];
+    private List<AttendanceRecord> filtered = [];
+    private AttendanceRecord? viewingRecord;
+    private string searchTerm = string.Empty;
+    private string coverageFilter = string.Empty;
+    private bool isLoading = true;
+    private string loadError = string.Empty;
+
+    private const int pageSize = 15;
+    private int currentPage = 1;
+    private List<AttendanceRecord> pagedItems = [];
+    private int totalPages => (int)Math.Ceiling(filtered.Count / (double)pageSize);
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedItems = filtered.Skip((currentPage - 1) * pageSize).Take(pageSize).ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true; loadError = string.Empty; StateHasChanged();
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            items = await db.AttendanceRecords
+                .AsNoTracking()
+                .Include(r => r.Student)
+                .OrderByDescending(r => r.Date)
+                .ThenByDescending(r => r.AmTimeIn)
+                .Select(r => new AttendanceRecord
+                {
+                    Id = r.Id,
+                    StudentProfileId = r.StudentProfileId,
+                    Student = r.Student == null ? null : new StudentProfile
+                    {
+                        Id = r.Student.Id,
+                        FirstName = r.Student.FirstName,
+                        LastName = r.Student.LastName,
+                        StudentNo = r.Student.StudentNo
+                    },
+                    Date = r.Date,
+                    AmTimeIn = r.AmTimeIn,
+                    AmTimeOut = r.AmTimeOut,
+                    PmTimeIn = r.PmTimeIn,
+                    PmTimeOut = r.PmTimeOut,
+                    TotalHours = r.TotalHours,
+                    AmTimeInLatitude = r.AmTimeInLatitude,
+                    AmTimeInLongitude = r.AmTimeInLongitude,
+                    AmTimeOutLatitude = r.AmTimeOutLatitude,
+                    AmTimeOutLongitude = r.AmTimeOutLongitude,
+                    PmTimeInLatitude = r.PmTimeInLatitude,
+                    PmTimeInLongitude = r.PmTimeInLongitude,
+                    PmTimeOutLatitude = r.PmTimeOutLatitude,
+                    PmTimeOutLongitude = r.PmTimeOutLongitude,
+                    CreatedAt = r.CreatedAt
+                    // Photos loaded on demand in OpenDetail
+                })
+                .ToListAsync();
+            ApplyFilter();
+        }
+        catch (Exception ex) { loadError = $"Could not load records: {ex.Message}"; }
+        finally { isLoading = false; StateHasChanged(); }
+    }
+
+    private void OnSearchChanged(ChangeEventArgs e)
+    {
+        searchTerm = e.Value?.ToString() ?? string.Empty;
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        currentPage = 1;
+        filtered = items.Where(r =>
+        {
+            var matchSearch = string.IsNullOrWhiteSpace(searchTerm) ||
+                (r.Student?.FirstName?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (r.Student?.LastName?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (r.Student?.StudentNo?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false);
+            var matchCoverage = string.IsNullOrEmpty(coverageFilter) || CompletionLabel(r) == coverageFilter;
+            return matchSearch && matchCoverage;
+        }).ToList();
+        ApplyPaging();
+    }
+
+    private async Task OpenDetail(AttendanceRecord record)
+    {
+        // Load photos lazily
+        await using var db = await DbContextFactory.CreateDbContextAsync();
+        var full = await db.AttendanceRecords
+            .AsNoTracking()
+            .Include(r => r.Student)
+            .FirstOrDefaultAsync(r => r.Id == record.Id);
+
+        viewingRecord = full;
+        StateHasChanged();
+    }
+
+    private void CloseDetail() => viewingRecord = null;
+
+    private static bool HasAnyLocation(AttendanceRecord r) =>
+        (r.AmTimeInLatitude.HasValue && r.AmTimeInLongitude.HasValue) ||
+        (r.AmTimeOutLatitude.HasValue && r.AmTimeOutLongitude.HasValue) ||
+        (r.PmTimeInLatitude.HasValue && r.PmTimeInLongitude.HasValue) ||
+        (r.PmTimeOutLatitude.HasValue && r.PmTimeOutLongitude.HasValue);
+
+    // No per-punch approval status anymore (every saved punch already passed
+    // the geofence check), so this reflects how much of the day was logged.
+    private static string CompletionLabel(AttendanceRecord r) => r switch
+    {
+        _ when r.IsFullDayComplete => "Complete",
+        _ when r.IsAmComplete || r.IsPmComplete => "Partial",
+        _ => "In Progress"
+    };
+
+    private static string CompletionBadge(AttendanceRecord r) => r switch
+    {
+        _ when r.IsFullDayComplete => "text-bg-success",
+        _ when r.IsAmComplete || r.IsPmComplete => "text-bg-warning",
+        _ => "text-bg-secondary"
+    };
+}

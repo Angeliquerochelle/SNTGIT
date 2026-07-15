@@ -1,0 +1,557 @@
+﻿@layout DeanLayout
+@page "/dean/profile"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Dean")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IJSRuntime JS
+
+<PageTitle>Profile | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-person-badge" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Account</p>
+                <h1 class="h3 mb-1">Profile</h1>
+                <p class="text-muted mb-0">Manage your personal details and view your department.</p>
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mb-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    @if (isLoading)
+    {
+        <div class="p-5 text-center text-muted">
+            <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+            Loading profile…
+        </div>
+    }
+    else if (profile is null)
+    {
+        <div class="panel p-5 text-center text-muted">
+            <i class="bi bi-person-slash d-block mb-2" style="font-size:2.5rem;"></i>
+            <p class="mb-0">Could not find your dean record. Please contact the administrator.</p>
+        </div>
+    }
+    else
+    {
+        <section class="row g-3">
+
+            <!-- Left: profile card -->
+            <div class="col-12 col-xl-4">
+                <div class="panel h-100 text-center profile-card">
+
+                    <div class="profile-cover" style="background:linear-gradient(135deg,#1a2347 0%,#2d3d8f 100%);min-height:80px;"></div>
+
+                    <div style="margin-top:-36px;position:relative;z-index:1;display:inline-block;">
+                        @if (isPhotoLoading)
+                        {
+                            <div class="rounded-circle d-flex align-items-center justify-content-center"
+                                 style="width:72px;height:72px;background:#e9ecef;border:3px solid white;">
+                                <div class="spinner-border spinner-border-sm text-muted" role="status" aria-hidden="true"></div>
+                            </div>
+                        }
+                        else if (!string.IsNullOrEmpty(previewImageBase64))
+                        {
+                            <img src="data:@previewImageType;base64,@previewImageBase64"
+                                 class="rounded-circle"
+                                 style="width:72px;height:72px;object-fit:cover;border:3px solid #d4af37;"
+                                 alt="Preview" />
+                        }
+                        else if (!string.IsNullOrEmpty(profile.ProfileImageBase64))
+                        {
+                            <img src="data:@profile.ProfileImageType;base64,@profile.ProfileImageBase64"
+                                 class="rounded-circle"
+                                 style="width:72px;height:72px;object-fit:cover;border:3px solid white;"
+                                 alt="@profile.FirstName" />
+                        }
+                        else
+                        {
+                            <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white"
+                                 style="width:72px;height:72px;background:#1a2347;font-size:1.3rem;border:3px solid white;">
+                                @GetInitials(profile.FirstName, profile.LastName)
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Photo upload controls -->
+                    <div class="mt-2 mb-3">
+                        <div class="d-flex justify-content-center gap-2 flex-wrap">
+                            <label class="btn btn-outline-secondary btn-sm mb-0" style="cursor:pointer;" title="Upload new photo">
+                                <i class="bi bi-camera me-1"></i>
+                                @(string.IsNullOrEmpty(profile.ProfileImageBase64) && string.IsNullOrEmpty(previewImageBase64) ? "Add Photo" : "Change Photo")
+                                <InputFile OnChange="OnPhotoChanged" accept="image/jpeg,image/png" style="display:none;" disabled="@isSaving" />
+                            </label>
+                            @if (!string.IsNullOrEmpty(profile.ProfileImageBase64) || !string.IsNullOrEmpty(previewImageBase64))
+                            {
+                                <button class="btn btn-outline-danger btn-sm" @onclick="RemovePhoto"
+                                        @onclick:preventDefault="true" @onclick:stopPropagation="true"
+                                        disabled="@isSaving" type="button" title="Remove photo">
+                                    <i class="bi bi-x-lg"></i>
+                                </button>
+                            }
+                        </div>
+                        @if (!string.IsNullOrEmpty(photoError))
+                        {
+                            <p class="text-danger small mb-0 mt-1"><i class="bi bi-exclamation-circle me-1"></i>@photoError</p>
+                        }
+                        @if (!string.IsNullOrEmpty(previewImageBase64))
+                        {
+                            <p class="text-warning small mb-0 mt-1">
+                                <i class="bi bi-clock-history me-1"></i>Unsaved — click Save Profile to apply.
+                            </p>
+                        }
+                        @if (photoPendingRemoval)
+                        {
+                            <p class="text-warning small mb-0 mt-1">
+                                <i class="bi bi-clock-history me-1"></i>Photo removal pending — click Save Profile to apply.
+                            </p>
+                        }
+                        <p class="text-muted mb-0 mt-1" style="font-size:.7rem;">JPG or PNG · max 2 MB</p>
+                    </div>
+
+                    <h2 class="h5 mb-1">@profile.FirstName @profile.LastName</h2>
+                    <p class="text-muted mb-3 small">Dean</p>
+
+                    <div class="d-flex justify-content-center gap-2 mb-3">
+                        <span class="badge text-bg-primary">Dean</span>
+                        @if (profile.Department is not null)
+                        {
+                            <span class="badge text-bg-success">Assigned</span>
+                        }
+                        else
+                        {
+                            <span class="badge text-bg-secondary">Unassigned</span>
+                        }
+                    </div>
+
+                    <div class="info-list mt-2 text-start">
+                        <div><span>Email</span><strong class="text-break" style="font-size:.8rem;">@profile.Email</strong></div>
+                        <div><span>Contact</span><strong>@(string.IsNullOrWhiteSpace(profile.ContactNo) ? "—" : profile.ContactNo)</strong></div>
+                        <div><span>Gender</span><strong>@(profile.Gender?.Name ?? "—")</strong></div>
+                        <div><span>Department</span><strong>@(profile.Department?.Name ?? "Not yet assigned")</strong></div>
+                        <div><span>Joined</span><strong>@profile.CreatedAt.ToLocalTime().ToString("MMM d, yyyy")</strong></div>
+                        @if (profile.UpdatedAt.HasValue)
+                        {
+                            <div><span>Updated</span><strong>@profile.UpdatedAt.Value.ToLocalTime().ToString("MMM d, yyyy")</strong></div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-xl-8 d-flex flex-column gap-3">
+
+                <!-- Department info (read-only, admin-managed) -->
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="h5 mb-1 section-title">
+                                <i class="bi bi-diagram-3" aria-hidden="true"></i>
+                                <span>Assigned Department</span>
+                            </h2>
+                            <p class="text-muted mb-0">Managed by the administrator — contact them for changes.</p>
+                        </div>
+                    </div>
+
+                    @if (profile.Department is null)
+                    {
+                        <div class="text-center text-muted py-3">
+                            <i class="bi bi-diagram-3 d-block mb-2" style="font-size:1.8rem;"></i>
+                            <p class="mb-0 small">You have not been assigned to a department yet.</p>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small mb-1">Department Name</label>
+                                <p class="fw-semibold mb-0">@profile.Department.Name</p>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small mb-1">Department Code</label>
+                                <p class="fw-semibold mb-0">@(string.IsNullOrWhiteSpace(profile.Department.Code) ? "—" : profile.Department.Code)</p>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <!-- Editable personal details -->
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="h5 mb-1 section-title">
+                                <i class="bi bi-person-gear" aria-hidden="true"></i>
+                                <span>Personal Details</span>
+                            </h2>
+                            <p class="text-muted mb-0">Update your name, contact, and gender.</p>
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(editError))
+                    {
+                        <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                            <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                            <span>@editError</span>
+                        </div>
+                    }
+
+                    <div class="row g-3">
+                        <div class="col-md-5">
+                            <label class="form-label" for="pFirstName">First Name <span class="text-danger">*</span></label>
+                            <input class="form-control @(validated && string.IsNullOrWhiteSpace(form.FirstName) ? "is-invalid" : "")"
+                                   id="pFirstName" type="text" @bind="form.FirstName" disabled="@isSaving" />
+                            <div class="invalid-feedback">First name is required.</div>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label" for="pMiddleInitial">M.I.</label>
+                            <input class="form-control" id="pMiddleInitial" type="text" maxlength="2"
+                                   @bind="form.MiddleInitial" disabled="@isSaving" />
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label" for="pLastName">Last Name <span class="text-danger">*</span></label>
+                            <input class="form-control @(validated && string.IsNullOrWhiteSpace(form.LastName) ? "is-invalid" : "")"
+                                   id="pLastName" type="text" @bind="form.LastName" disabled="@isSaving" />
+                            <div class="invalid-feedback">Last name is required.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="pEmail">Email <span class="text-danger">*</span></label>
+                            <input class="form-control @(validated && string.IsNullOrWhiteSpace(form.Email) ? "is-invalid" : "")"
+                                   id="pEmail" type="email" @bind="form.Email" disabled="@isSaving" />
+                            <div class="invalid-feedback">A valid email is required.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="pContact">Contact No.</label>
+                            <input class="form-control" id="pContact" type="tel" @bind="form.ContactNo" disabled="@isSaving" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="pGender">Gender</label>
+                            <select class="form-select" id="pGender" @bind="form.GenderId" disabled="@isSaving">
+                                <option value="">— Select gender —</option>
+                                @foreach (var g in genders)
+                                {
+                                    <option value="@g.Id">@g.Name</option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-end gap-2 mt-4">
+                        <button class="btn btn-outline-secondary" @onclick="ResetForm" disabled="@isSaving">
+                            Discard Changes
+                        </button>
+                        <button class="btn btn-primary" @onclick="HandleSave" disabled="@isSaving">
+                            @if (isSaving)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                <span>Saving…</span>
+                            }
+                            else
+                            {
+                                <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>
+                                <span>Save Profile</span>
+                            }
+                        </button>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+    }
+</div>
+
+@code {
+    private DeanProfile? profile;
+    private List<Gender> genders = [];
+    private bool isLoading = true;
+    private bool isPhotoLoading = true;
+    private bool isSaving;
+    private bool validated;
+    private string editError = string.Empty;
+    private string photoError = string.Empty;
+    private string? previewImageBase64;
+    private string? previewImageType;
+    private bool photoPendingRemoval;
+    private ProfileForm form = new();
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadProfileAsync();
+    }
+
+    private async Task LoadProfileAsync()
+    {
+        isLoading = true;
+        isPhotoLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            genders = await db.Genders.AsNoTracking().OrderBy(g => g.Name).ToListAsync();
+
+            profile = await db.DeanProfiles
+                .AsNoTracking()
+                .Include(d => d.Department)
+                .Include(d => d.Gender)
+                .Where(d => d.UserId == appUser.Id)
+                .Select(d => new DeanProfile
+                {
+                    Id = d.Id,
+                    UserId = d.UserId,
+                    FirstName = d.FirstName,
+                    MiddleInitial = d.MiddleInitial,
+                    LastName = d.LastName,
+                    Email = d.Email,
+                    ContactNo = d.ContactNo,
+                    GenderId = d.GenderId,
+                    Gender = d.Gender == null ? null : new Gender { Id = d.Gender.Id, Code = d.Gender.Code, Name = d.Gender.Name },
+                    DepartmentId = d.DepartmentId,
+                    Department = d.Department == null ? null : new Department { Id = d.Department.Id, Name = d.Department.Name, Code = d.Department.Code },
+                    CreatedAt = d.CreatedAt,
+                    UpdatedAt = d.UpdatedAt,
+                    ProfileImageBase64 = null,
+                    ProfileImageType = null
+                })
+                .FirstOrDefaultAsync();
+
+            if (profile is not null) PopulateForm(profile);
+        }
+        catch (Exception ex) { editError = $"Could not load profile: {ex.Message}"; }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+
+        if (profile is not null)
+            await LoadPhotoAsync();
+        else
+            isPhotoLoading = false;
+    }
+
+    private async Task LoadPhotoAsync()
+    {
+        isPhotoLoading = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var photo = await db.DeanProfiles
+                .AsNoTracking()
+                .Where(d => d.Id == profile!.Id)
+                .Select(d => new { d.ProfileImageBase64, d.ProfileImageType })
+                .FirstOrDefaultAsync();
+
+            if (photo is not null && profile is not null)
+            {
+                profile.ProfileImageBase64 = photo.ProfileImageBase64;
+                profile.ProfileImageType = photo.ProfileImageType;
+            }
+        }
+        catch { }
+        finally
+        {
+            isPhotoLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void PopulateForm(DeanProfile p)
+    {
+        form = new ProfileForm
+        {
+            FirstName = p.FirstName,
+            MiddleInitial = p.MiddleInitial,
+            LastName = p.LastName,
+            Email = p.Email,
+            ContactNo = p.ContactNo,
+            GenderId = p.GenderId
+        };
+        previewImageBase64 = null;
+        previewImageType = null;
+        photoPendingRemoval = false;
+    }
+
+    private void ResetForm()
+    {
+        if (profile is not null) PopulateForm(profile);
+        validated = false;
+        editError = string.Empty;
+        photoError = string.Empty;
+    }
+
+    private async Task OnPhotoChanged(InputFileChangeEventArgs e)
+    {
+        photoError = string.Empty;
+        var file = e.File;
+        if (file.Size > 2 * 1024 * 1024) { photoError = "Image must be under 2 MB."; return; }
+        var allowed = new[] { "image/jpeg", "image/png" };
+        if (!allowed.Contains(file.ContentType)) { photoError = "Only JPG and PNG images are supported."; return; }
+        using var ms = new System.IO.MemoryStream();
+        await file.OpenReadStream(2 * 1024 * 1024).CopyToAsync(ms);
+        previewImageBase64 = Convert.ToBase64String(ms.ToArray());
+        previewImageType = file.ContentType;
+        photoPendingRemoval = false;
+    }
+
+    private void RemovePhoto()
+    {
+        previewImageBase64 = null;
+        previewImageType = null;
+        photoPendingRemoval = true;
+        photoError = string.Empty;
+        if (profile is not null)
+        {
+            profile.ProfileImageBase64 = null;
+            profile.ProfileImageType = null;
+        }
+        StateHasChanged();
+    }
+
+    private async Task HandleSave()
+    {
+        validated = true;
+        editError = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(form.FirstName) ||
+            string.IsNullOrWhiteSpace(form.LastName) ||
+            string.IsNullOrWhiteSpace(form.Email))
+            return;
+
+        if (profile is null) return;
+        isSaving = true;
+
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.DeanProfiles.FindAsync(profile.Id);
+            if (record is null) { editError = "Your dean record could not be found."; return; }
+
+            var newEmail = form.Email.Trim();
+            var emailChanged = !string.Equals(record.Email, newEmail, StringComparison.OrdinalIgnoreCase);
+
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) { editError = "Could not find your account. Please sign in again."; return; }
+
+            if (emailChanged)
+            {
+                var emailResult = await UserManager.SetEmailAsync(appUser, newEmail);
+                if (!emailResult.Succeeded)
+                {
+                    editError = emailResult.Errors.FirstOrDefault()?.Description ?? "Could not update login email.";
+                    return;
+                }
+
+                var userNameResult = await UserManager.SetUserNameAsync(appUser, newEmail);
+                if (!userNameResult.Succeeded)
+                {
+                    editError = userNameResult.Errors.FirstOrDefault()?.Description ?? "Could not update login username.";
+                    return;
+                }
+
+                appUser.EmailConfirmed = true;
+            }
+
+            appUser.FullName = $"{form.FirstName.Trim()} {form.LastName.Trim()}";
+            var updateResult = await UserManager.UpdateAsync(appUser);
+            if (!updateResult.Succeeded)
+            {
+                editError = updateResult.Errors.FirstOrDefault()?.Description ?? "Could not update account.";
+                return;
+            }
+
+            record.FirstName = form.FirstName.Trim();
+            record.MiddleInitial = string.IsNullOrWhiteSpace(form.MiddleInitial) ? null : form.MiddleInitial.Trim();
+            record.LastName = form.LastName.Trim();
+            record.Email = newEmail;
+            record.ContactNo = form.ContactNo?.Trim() ?? string.Empty;
+            record.GenderId = string.IsNullOrEmpty(form.GenderId) ? null : form.GenderId;
+            record.UpdatedAt = DateTime.UtcNow;
+
+            if (!string.IsNullOrEmpty(previewImageBase64))
+            {
+                record.ProfileImageBase64 = previewImageBase64;
+                record.ProfileImageType = previewImageType;
+            }
+            else if (photoPendingRemoval)
+            {
+                record.ProfileImageBase64 = null;
+                record.ProfileImageType = null;
+            }
+
+            await db.SaveChangesAsync();
+
+            previewImageBase64 = null;
+            previewImageType = null;
+            photoPendingRemoval = false;
+            validated = false;
+
+            ShowToast(emailChanged
+                ? "Profile saved. Your login email has changed — use the new email next time you sign in."
+                : "Profile saved successfully.", true);
+
+            await LoadProfileAsync();
+        }
+        catch (Exception ex) { editError = $"Could not save profile: {ex.Message}"; }
+        finally { isSaving = false; }
+    }
+
+    private static string GetInitials(string first, string last)
+        => $"{(first.Length > 0 ? first[0] : ' ')}{(last.Length > 0 ? last[0] : ' ')}".ToUpper().Trim();
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+
+    private class ProfileForm
+    {
+        public string FirstName { get; set; } = string.Empty;
+        public string? MiddleInitial { get; set; }
+        public string LastName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string? ContactNo { get; set; }
+        public string? GenderId { get; set; }
+    }
+}

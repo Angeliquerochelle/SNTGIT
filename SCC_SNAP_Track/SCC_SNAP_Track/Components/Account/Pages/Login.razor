@@ -1,0 +1,142 @@
+﻿@layout LoginLayout
+@page "/login"
+@page "/"
+@rendermode @(new InteractiveServerRenderMode())
+@inject IJSRuntime JS
+<PageTitle>Login | SNAP TRACK</PageTitle>
+<div class="auth-body">
+    <button class="icon-button theme-toggle auth-theme-toggle" type="button"
+            data-theme-toggle aria-label="Switch color theme" title="Switch color theme">
+        <i class="bi bi-moon-stars" data-theme-icon aria-hidden="true"></i>
+    </button>
+    <main class="auth-page">
+        <section class="auth-card">
+            <a class="auth-brand" href="/">
+                <span class="brand-icon" style="background: transparent;">
+                    <img src="images/scclogo.png" alt="SCC Logo" style="width: 100%; height: 100%; object-fit: contain;" />
+                </span>
+                <span>
+                    <strong>SNAP TRACK</strong>
+                    <small>Sign in to your workspace.</small>
+                </span>
+            </a>
+            <div class="auth-visual">
+                <img src="assets/images/png/dasher-ui-bootstrap-5.jpg"
+                     alt="SNAP TRACK dashboard interface" />
+            </div>
+            @if (successMessage != null)
+            {
+                <div class="alert alert-success py-2">@successMessage</div>
+            }
+            @if (errorMessage != null)
+            {
+                <div class="alert alert-danger py-2">
+                    @errorMessage
+                    @if (Error == "notconfirmed" && UnverifiedEmail != null)
+                    {
+                        <div class="mt-1">
+                            <a href="/verify-email?email=@Uri.EscapeDataString(UnverifiedEmail)">
+                                Verify your email
+                            </a> or
+                            <form method="post" action="/account/resend-otp"
+                                  style="display:inline;">
+                                <AntiforgeryToken />
+                                <input type="hidden" name="email" value="@UnverifiedEmail" />
+                                <button type="submit"
+                                        class="btn btn-link p-0 align-baseline"
+                                        style="font-size: inherit;">
+                                    resend the code
+                                </button>
+                            </form>
+                        </div>
+                    }
+                </div>
+            }
+            <form method="post" action="/account/login" id="loginForm" @onsubmit:preventDefault="false">
+                <AntiforgeryToken />
+                <div class="mb-3">
+                    <label class="form-label" for="loginEmail">Email address</label>
+                    <input id="loginEmail" name="email" type="email"
+                           class="form-control" required />
+                </div>
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between">
+                        <label class="form-label" for="loginPassword">Password</label>
+                        <a class="small fw-semibold" href="/forgot-password">Forgot?</a>
+                    </div>
+                    <input id="loginPassword" name="password" type="password"
+                           class="form-control" required />
+                </div>
+                <div class="form-check mb-4">
+                    <input id="rememberMe" name="rememberMe" type="checkbox"
+                           class="form-check-input" value="true" />
+                    <label class="form-check-label" for="rememberMe">Remember me</label>
+                </div>
+                <button class="btn btn-primary w-100" type="submit" id="loginSubmitBtn">
+                    <span id="loginSubmitDefault">
+                        <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Sign In
+                    </span>
+                    <span id="loginSubmitLoading" class="d-none">
+                        <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                        Signing in…
+                    </span>
+                </button>
+            </form>
+
+            <script>
+                (function () {
+                    var form = document.getElementById('loginForm');
+                    if (!form) return;
+                    form.addEventListener('submit', function () {
+                        if (!form.checkValidity()) return; // let native validation block it
+                        var btn = document.getElementById('loginSubmitBtn');
+                        document.getElementById('loginSubmitDefault').classList.add('d-none');
+                        document.getElementById('loginSubmitLoading').classList.remove('d-none');
+                        btn.disabled = true;
+                    });
+                })();
+            </script>
+            <div class="auth-footer">
+                New here? <a href="/register">Create an account</a>
+            </div>
+        </section>
+    </main>
+</div>
+@code {
+    private string? errorMessage;
+    private string? successMessage;
+    private bool themeToggleInitialized;
+
+    [SupplyParameterFromQuery(Name = "error")]
+    private string? Error { get; set; }
+
+    [SupplyParameterFromQuery(Name = "registered")]
+    private string? Registered { get; set; }
+
+    [SupplyParameterFromQuery(Name = "email")]
+    private string? UnverifiedEmail { get; set; }
+
+    protected override void OnInitialized()
+    {
+        errorMessage = Error switch
+        {
+            "locked" => "Your account is locked. Please try again later.",
+            "invalid" => "Invalid email or password.",
+            "notconfirmed" => "Please verify your email before logging in.",
+            _ => null
+        };
+
+        successMessage = Registered == "true"
+            ? "Account verified! You can now sign in."
+            : null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !themeToggleInitialized)
+        {
+            themeToggleInitialized = true;
+            await JS.InvokeVoidAsync("adminHMD.initThemeToggle");
+        }
+    }
+}

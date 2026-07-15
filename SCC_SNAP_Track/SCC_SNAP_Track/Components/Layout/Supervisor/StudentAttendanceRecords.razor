@@ -1,0 +1,310 @@
+﻿@layout SupervisorLayout
+@page "/supervisor/attendance-records"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Supervisor")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Attendance Records | SNAP TRACK</PageTitle>
+
+<!-- Photo preview modal -->
+@if (!string.IsNullOrEmpty(previewImageSrc))
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.7);" @onclick="ClosePreview">
+        <div class="modal-dialog modal-dialog-centered" style="max-width:480px;">
+            <div class="modal-content bg-transparent border-0">
+                <img src="@previewImageSrc" class="img-fluid rounded" alt="Attendance capture" style="max-height:80vh;object-fit:contain;" />
+            </div>
+        </div>
+    </div>
+}
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-calendar-check" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">OJT Monitoring</p>
+                <h1 class="h3 mb-1">Attendance Records</h1>
+                <p class="text-muted mb-0">
+                    Full attendance history for students at your company. Every entry shown here was
+                    already verified against the student's registered location at the moment it was captured.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>Attendance</span>
+                </h2>
+                <p class="text-muted mb-0">@filteredRecords.Count of @allRecords.Count records.</p>
+            </div>
+            <div class="d-flex gap-2 flex-wrap">
+                <select class="form-select form-select-sm" style="max-width:200px;" @bind="studentFilter" @bind:after="ApplyFilters">
+                    <option value="">All Students</option>
+                    @foreach (var s in students)
+                    {
+                        <option value="@s.Id">@s.FirstName @s.LastName</option>
+                    }
+                </select>
+                <input class="form-control form-control-sm" style="max-width:170px;" type="month"
+                       value="@monthFilter" @onchange="OnMonthFilterChanged" />
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading attendance records…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (filteredRecords.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-calendar-x d-block mb-2" style="font-size:2rem;"></i>
+                <p class="mb-0">No attendance records match your filters.</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0 text-center">
+                    <thead>
+                        <tr>
+                            <th class="text-start">Student</th>
+                            <th class="text-start">Date</th>
+                            <th>AM In</th>
+                            <th>AM Out</th>
+                            <th>PM In</th>
+                            <th>PM Out</th>
+                            <th>Hours</th>
+                            <th>Captures</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var a in pagedRecords)
+                        {
+                            <tr>
+                                <td class="text-start">
+                                    <p class="fw-semibold mb-0 small">@a.Student?.FirstName @a.Student?.LastName</p>
+                                    <p class="text-muted mb-0" style="font-size:.75rem;">@a.Student?.StudentNo</p>
+                                </td>
+                                <td class="text-start small">@a.Date.ToString("MMM d, yyyy")</td>
+                                <td class="small">@(a.AmTimeIn?.ToString("h:mm tt") ?? "—")</td>
+                                <td class="small">@(a.AmTimeOut?.ToString("h:mm tt") ?? "—")</td>
+                                <td class="small">@(a.PmTimeIn?.ToString("h:mm tt") ?? "—")</td>
+                                <td class="small">@(a.PmTimeOut?.ToString("h:mm tt") ?? "—")</td>
+                                <td class="small">@a.TotalHours.ToString("0.0")</td>
+                                <td>
+                                    <div class="d-flex justify-content-center gap-1 flex-wrap">
+                                        @if (!string.IsNullOrEmpty(a.AmTimeInImageBase64))
+                                        {
+                                            <button class="btn btn-light btn-sm py-0 px-1" title="AM time-in photo"
+                                                    @onclick="() => ShowPreview(a.AmTimeInImageBase64!, a.AmTimeInImageType)">
+                                                <i class="bi bi-camera-fill"></i> AM In
+                                            </button>
+                                        }
+                                        @if (!string.IsNullOrEmpty(a.AmTimeOutImageBase64))
+                                        {
+                                            <button class="btn btn-light btn-sm py-0 px-1" title="AM time-out photo"
+                                                    @onclick="() => ShowPreview(a.AmTimeOutImageBase64!, a.AmTimeOutImageType)">
+                                                <i class="bi bi-camera-fill"></i> AM Out
+                                            </button>
+                                        }
+                                        @if (!string.IsNullOrEmpty(a.PmTimeInImageBase64))
+                                        {
+                                            <button class="btn btn-light btn-sm py-0 px-1" title="PM time-in photo"
+                                                    @onclick="() => ShowPreview(a.PmTimeInImageBase64!, a.PmTimeInImageType)">
+                                                <i class="bi bi-camera-fill"></i> PM In
+                                            </button>
+                                        }
+                                        @if (!string.IsNullOrEmpty(a.PmTimeOutImageBase64))
+                                        {
+                                            <button class="btn btn-light btn-sm py-0 px-1" title="PM time-out photo"
+                                                    @onclick="() => ShowPreview(a.PmTimeOutImageBase64!, a.PmTimeOutImageType)">
+                                                <i class="bi bi-camera-fill"></i> PM Out
+                                            </button>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3">
+                    <p class="text-muted small mb-0">
+                        Showing @(filteredRecords.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, filteredRecords.Count)
+                        of @filteredRecords.Count records
+                    </p>
+                    <nav aria-label="Attendance pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pageNum = p;
+                                <li class="page-item @(pageNum == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pageNum)" @onclick:preventDefault="true">@pageNum</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<AttendanceRecord> allRecords = [];
+    private List<AttendanceRecord> filteredRecords = [];
+    private List<StudentProfile> students = [];
+    private string studentFilter = string.Empty;
+    private string monthFilter = string.Empty; // yyyy-MM from <input type="month">
+    private bool isLoading = true;
+    private string loadError = string.Empty;
+    private string previewImageSrc = string.Empty;
+
+    private const int pageSize = 15;
+    private int currentPage = 1;
+    private List<AttendanceRecord> pagedRecords = [];
+    private int totalPages => (int)Math.Ceiling(filteredRecords.Count / (double)pageSize);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        loadError = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            var companyId = await db.SupervisorProfiles
+                .AsNoTracking()
+                .Where(s => s.UserId == appUser.Id)
+                .Select(s => s.CompanyId)
+                .FirstOrDefaultAsync();
+
+            if (companyId.HasValue)
+            {
+                students = await db.StudentProfiles
+                    .AsNoTracking()
+                    .Where(s => s.CompanyId == companyId)
+                    .OrderBy(s => s.LastName)
+                    .Select(s => new StudentProfile { Id = s.Id, FirstName = s.FirstName, LastName = s.LastName })
+                    .ToListAsync();
+
+                allRecords = await db.AttendanceRecords
+                    .AsNoTracking()
+                    .Include(a => a.Student)
+                    .Where(a => a.Student!.CompanyId == companyId)
+                    .OrderByDescending(a => a.Date)
+                    .ToListAsync();
+            }
+            else
+            {
+                students = [];
+                allRecords = [];
+            }
+
+            ApplyFilters();
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Could not load attendance records: {ex.Message}";
+            allRecords = [];
+            filteredRecords = [];
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ApplyFilters()
+    {
+        currentPage = 1;
+        IEnumerable<AttendanceRecord> query = allRecords;
+
+        if (!string.IsNullOrEmpty(studentFilter) && int.TryParse(studentFilter, out var sid))
+            query = query.Where(a => a.StudentProfileId == sid);
+
+        if (!string.IsNullOrEmpty(monthFilter) && DateTime.TryParse(monthFilter + "-01", out var monthStart))
+        {
+            var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+            query = query.Where(a => a.Date >= monthStart && a.Date <= monthEnd);
+        }
+
+        filteredRecords = query.ToList();
+        ApplyPaging();
+    }
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedRecords = filteredRecords
+            .Skip((currentPage - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    private void OnMonthFilterChanged(ChangeEventArgs e)
+    {
+        monthFilter = e.Value?.ToString() ?? string.Empty;
+        ApplyFilters();
+    }
+
+    private void ShowPreview(string base64, string? type)
+        => previewImageSrc = $"data:{type ?? "image/jpeg"};base64,{base64}";
+
+    private void ClosePreview() => previewImageSrc = string.Empty;
+}
+}

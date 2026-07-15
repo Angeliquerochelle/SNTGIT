@@ -1,0 +1,923 @@
+﻿@layout AdminLayout
+@page "/admin/users/students"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject RoleManager<IdentityRole> RoleManager
+@inject IJSRuntime JS
+
+<PageTitle>Students | SNAP TRACK</PageTitle>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     ADD STUDENT MODAL
+════════════════════════════════════════════════════════════════ -->
+@if (showAddModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+
+                <div class="modal-header border-0 pb-0">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="page-icon" style="width:36px;height:36px;font-size:1rem;">
+                            <i class="bi bi-person-plus" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <p class="eyebrow mb-0" style="font-size:.7rem;">Management</p>
+                            <h5 class="modal-title mb-0">Add Student</h5>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="CloseAddModal" aria-label="Close" disabled="@isSaving"></button>
+                </div>
+
+                <div class="modal-body pt-2">
+
+                    @if (addSuccess)
+                    {
+                        <div class="text-center py-4">
+                            @if (!string.IsNullOrEmpty(addForm.ProfileImageBase64))
+                            {
+                                <img src="data:@addForm.ProfileImageType;base64,@addForm.ProfileImageBase64"
+                                     class="rounded-circle mb-3"
+                                     style="width:72px;height:72px;object-fit:cover;border:3px solid var(--bs-success);"
+                                     alt="Student photo" />
+                            }
+                            else
+                            {
+                                <div class="mb-3" style="font-size:3rem;color:var(--bs-success);">
+                                    <i class="bi bi-person-check-fill"></i>
+                                </div>
+                            }
+                            <h5 class="fw-bold mb-1">Student Created</h5>
+                            <p class="text-muted mb-4">
+                                Account for <strong>@(addForm.FirstName) @(addForm.LastName)</strong> is ready.
+                                Share the credentials below — the password is shown only once.
+                            </p>
+                            <div class="panel p-3 text-start mb-3" style="background:var(--bs-body-bg);">
+                                <div class="row g-2">
+                                    <div class="col-12">
+                                        <label class="form-label text-muted small mb-1">Email / Username</label>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <code class="flex-grow-1 px-2 py-1 rounded" style="background:var(--bs-tertiary-bg);font-size:.9rem;">@createdEmail</code>
+                                            <button class="btn btn-outline-secondary btn-sm" @onclick='() => CopyToClipboard(createdEmail)' title="Copy email">
+                                                <i class="bi bi-clipboard"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="col-12">
+                                        <label class="form-label text-muted small mb-1">Temporary Password</label>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <code class="flex-grow-1 px-2 py-1 rounded fw-bold" style="background:var(--bs-tertiary-bg);font-size:.9rem;letter-spacing:.05em;">@createdPassword</code>
+                                            <button class="btn btn-outline-secondary btn-sm" @onclick='() => CopyToClipboard(createdPassword)' title="Copy password">
+                                                <i class="bi bi-clipboard"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <p class="text-muted small">
+                                <i class="bi bi-shield-lock me-1"></i>
+                                The student should change this password on first login.
+                            </p>
+                        </div>
+                    }
+                    else
+                    {
+                        @if (!string.IsNullOrEmpty(addError))
+                        {
+                            <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                                <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                                <span>@addError</span>
+                            </div>
+                        }
+
+                        <!-- Photo picker row -->
+                        <div class="d-flex align-items-center gap-3 mb-4 p-3 rounded" style="background:var(--bs-tertiary-bg);">
+                            <div class="flex-shrink-0">
+                                @if (!string.IsNullOrEmpty(addForm.ProfileImageBase64))
+                                {
+                                    <img src="data:@addForm.ProfileImageType;base64,@addForm.ProfileImageBase64"
+                                         class="rounded-circle"
+                                         style="width:64px;height:64px;object-fit:cover;border:2px solid var(--bs-primary);"
+                                         alt="Preview" />
+                                }
+                                else
+                                {
+                                    <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white"
+                                         style="width:64px;height:64px;background:#1a2347;font-size:1.2rem;">
+                                        @GetInitials(addForm.FirstName, addForm.LastName)
+                                    </div>
+                                }
+                            </div>
+                            <div class="flex-grow-1">
+                                <p class="fw-semibold mb-1 small">Profile Photo <span class="text-muted fw-normal">(optional)</span></p>
+                                <p class="text-muted mb-2" style="font-size:.75rem;">JPG or PNG, max 2 MB. Stored as Base64.</p>
+                                <div class="d-flex gap-2">
+                                    <label class="btn btn-outline-secondary btn-sm mb-0" style="cursor:pointer;">
+                                        <i class="bi bi-upload me-1"></i> Choose Photo
+                                        <InputFile OnChange="OnAddPhotoChanged" accept="image/jpeg,image/png" style="display:none;" disabled="@isSaving" />
+                                    </label>
+                                    @if (!string.IsNullOrEmpty(addForm.ProfileImageBase64))
+                                    {
+                                        <button class="btn btn-outline-danger btn-sm" @onclick="ClearAddPhoto" disabled="@isSaving" type="button">
+                                            <i class="bi bi-x-lg"></i> Remove
+                                        </button>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrEmpty(photoError))
+                                {
+                                    <p class="text-danger small mb-0 mt-1"><i class="bi bi-exclamation-circle me-1"></i>@photoError</p>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="row g-3">
+                            <div class="col-md-5">
+                                <label class="form-label" for="addFirstName">First Name <span class="text-danger">*</span></label>
+                                <input class="form-control @(addValidated && string.IsNullOrWhiteSpace(addForm.FirstName) ? "is-invalid" : "")"
+                                       id="addFirstName" type="text" @bind="addForm.FirstName" disabled="@isSaving" placeholder="e.g. Juan" />
+                                <div class="invalid-feedback">First name is required.</div>
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label" for="addMiddleInitial">M.I.</label>
+                                <input class="form-control" id="addMiddleInitial" type="text" maxlength="2"
+                                       @bind="addForm.MiddleInitial" disabled="@isSaving" />
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label" for="addLastName">Last Name <span class="text-danger">*</span></label>
+                                <input class="form-control @(addValidated && string.IsNullOrWhiteSpace(addForm.LastName) ? "is-invalid" : "")"
+                                       id="addLastName" type="text" @bind="addForm.LastName" disabled="@isSaving" placeholder="e.g. dela Cruz" />
+                                <div class="invalid-feedback">Last name is required.</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addEmail">School Email <span class="text-danger">*</span></label>
+                                <input class="form-control @(addValidated && string.IsNullOrWhiteSpace(addForm.Email) ? "is-invalid" : "")"
+                                       id="addEmail" type="email" @bind="addForm.Email" disabled="@isSaving"
+                                       placeholder="student@southernchristiancollege.edu.ph" />
+                                <div class="invalid-feedback">A valid school email is required.</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addStudentNo">Student No. <span class="text-danger">*</span></label>
+                                <input class="form-control @(addValidated && string.IsNullOrWhiteSpace(addForm.StudentNo) ? "is-invalid" : "")"
+                                       id="addStudentNo" type="text" @bind="addForm.StudentNo" disabled="@isSaving" placeholder="e.g. 2021-00001" />
+                                <div class="invalid-feedback">Student number is required.</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addContactNo">Contact No.</label>
+                                <input class="form-control" id="addContactNo" type="tel" @bind="addForm.ContactNo" disabled="@isSaving" placeholder="09XX-XXX-XXXX" />
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addGender">Gender</label>
+                                <select class="form-select" id="addGender" @bind="addForm.GenderId" disabled="@isSaving">
+                                    <option value="">— Select gender —</option>
+                                    @foreach (var g in genders)
+                                    {
+                                        <option value="@g.Id">@g.Name</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addProgram">Program</label>
+                                <select class="form-select" id="addProgram" value="@addForm.ProgramId" @onchange="OnAddProgramChanged" disabled="@isSaving">
+                                    <option value="">— Select program —</option>
+                                    @foreach (var p in programs)
+                                    {
+                                        <option value="@p.Id">@p.Code — @p.Name</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addHoursRequired">Hours Required</label>
+                                <input class="form-control" id="addHoursRequired" type="number" min="0"
+                                       @bind="addForm.HoursRequired" disabled="@isSaving" />
+                                <div class="form-text">Auto-filled from the selected program. You can override it.</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addAcademicYear">Academic Year (Batch)</label>
+                                <select class="form-select" id="addAcademicYear" @bind="addForm.AcademicYearId" disabled="@isSaving">
+                                    <option value="">— Select academic year —</option>
+                                    @foreach (var ay in academicYears)
+                                    {
+                                        <option value="@ay.Id">@ay.Label</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addSection">Section</label>
+                                <input class="form-control" id="addSection" type="text" @bind="addForm.Section" disabled="@isSaving" placeholder="e.g. 4-A" />
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addCompany">Company (OJT Host)</label>
+                                <select class="form-select" id="addCompany" value="@addForm.CompanyId" @onchange="OnAddCompanyChanged" disabled="@isSaving">
+                                    <option value="">— Not yet assigned —</option>
+                                    @foreach (var c in companies)
+                                    {
+                                        <option value="@c.Id">@c.CompanyName</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="addLocation">Branch / OJT Location</label>
+                                <select class="form-select" id="addLocation" @bind="addForm.OjtLocationId" disabled="@isSaving || string.IsNullOrEmpty(addForm.CompanyId)">
+                                    <option value="">— @(string.IsNullOrEmpty(addForm.CompanyId) ? "Select a company first" : "Not yet assigned") —</option>
+                                    @foreach (var loc in LocationsForSelectedAddCompany)
+                                    {
+                                        <option value="@loc.Id">@loc.LocationName</option>
+                                    }
+                                </select>
+                                @if (!string.IsNullOrEmpty(addForm.CompanyId) && LocationsForSelectedAddCompany.Count == 0)
+                                {
+                                    <div class="form-text">This company has no branches on file yet — the student will just use the company's main geofence.</div>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="alert alert-info d-flex align-items-start gap-2 py-2 mt-3 mb-0">
+                            <i class="bi bi-key flex-shrink-0 mt-1"></i>
+                            <span class="small">A secure temporary password will be auto-generated and shown once after creation.</span>
+                        </div>
+                    }
+                </div>
+
+                <div class="modal-footer border-0 pt-0">
+                    @if (addSuccess)
+                    {
+                        <button class="btn btn-primary" @onclick="CloseAddModal">
+                            <i class="bi bi-check2" aria-hidden="true"></i> Done
+                        </button>
+                    }
+                    else
+                    {
+                        <button class="btn btn-outline-secondary" @onclick="CloseAddModal" disabled="@isSaving">Cancel</button>
+                        <button class="btn btn-primary" @onclick="HandleAddStudent" disabled="@isSaving">
+                            @if (isSaving)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                <span>Creating account…</span>
+                            }
+                            else
+                            {
+                                <i class="bi bi-person-check me-1" aria-hidden="true"></i>
+                                <span>Create Student</span>
+                            }
+                        </button>
+                    }
+                </div>
+
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     DELETE CONFIRM MODAL (permanent wipe)
+════════════════════════════════════════════════════════════════ -->
+@if (studentToDelete is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-dialog-centered" style="max-width:460px;">
+            <div class="modal-content">
+                <div class="modal-body text-center py-4 px-4">
+                    <div class="mb-3" style="font-size:2.5rem;color:var(--bs-danger);">
+                        <i class="bi bi-person-x-fill"></i>
+                    </div>
+                    <h5 class="fw-bold mb-1">Permanently Delete Student?</h5>
+                    <p class="text-muted mb-0">
+                        This will <strong>permanently delete</strong> <strong>@studentToDelete.FirstName @studentToDelete.LastName</strong>,
+                        their login account, and ALL related records — attendance punches, Daily Time Records,
+                        approval requests, evaluations, and reports. This action cannot be undone.
+                    </p>
+                </div>
+                <div class="modal-footer border-0 justify-content-center pt-0 pb-4 gap-2">
+                    <button class="btn btn-outline-secondary" @onclick="CancelDelete" disabled="@isDeleting">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ConfirmDelete" disabled="@isDeleting">
+                        @if (isDeleting)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Deleting…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-trash me-1"></i>
+                            <span>Yes, Delete Everything</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ═══════════════════════════════════════════════════════════════
+     MAIN PAGE CONTENT
+════════════════════════════════════════════════════════════════ -->
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-people" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Manage Users</p>
+                <h1 class="h3 mb-1">Students</h1>
+                <p class="text-muted mb-0">View and manage all registered OJT student accounts.</p>
+            </div>
+        </div>
+        <div class="heading-actions">
+            <button class="btn btn-primary btn-sm" @onclick="OpenAddModal">
+                <i class="bi bi-person-plus" aria-hidden="true"></i> Add Student
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <section class="panel mt-3">
+        <div class="panel-header">
+            <div>
+                <h2 class="h5 mb-1 section-title">
+                    <i class="bi bi-table" aria-hidden="true"></i>
+                    <span>All Students</span>
+                </h2>
+                <p class="text-muted mb-0">@filteredStudents.Count of @allStudents.Count total students.</p>
+            </div>
+            <div class="d-flex gap-2">
+                <input class="form-control form-control-sm" style="max-width:240px;"
+                       type="search" placeholder="Search name, email, student no..."
+                       value="@searchTerm" @oninput="OnSearchChanged" />
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="p-5 text-center text-muted">
+                <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+                Loading students…
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(loadError))
+        {
+            <div class="p-4 text-center">
+                <div class="alert alert-danger d-inline-flex align-items-center gap-2">
+                    <i class="bi bi-exclamation-circle-fill"></i>
+                    <span>@loadError</span>
+                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => InvokeAsync(LoadStudentsAsync)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Retry
+                    </button>
+                </div>
+            </div>
+        }
+        else if (filteredStudents.Count == 0)
+        {
+            <div class="p-5 text-center text-muted">
+                <i class="bi bi-person-slash d-block mb-2" style="font-size:2rem;"></i>
+                @(string.IsNullOrWhiteSpace(searchTerm)
+                            ? "No students yet. Click \"Add Student\" to get started."
+                            : "No students match your search.")
+        </div>
+                }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Student</th>
+                            <th scope="col">Program / Section</th>
+                            <th scope="col">Company</th>
+                            <th scope="col">Hours</th>
+                            <th scope="col">Status</th>
+                            <th scope="col" class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var student in pagedStudents)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <!-- Always show initials in list — photo loads only on detail page -->
+                                        <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white flex-shrink-0"
+                                             style="width:36px;height:36px;background:#1a2347;font-size:.75rem;">
+                                            @GetInitials(student.FirstName, student.LastName)
+                                        </div>
+                                        <div>
+                                            <p class="fw-semibold mb-0 small">@student.FirstName @student.LastName</p>
+                                            <p class="text-muted mb-0" style="font-size:.75rem;">@student.StudentNo · @student.Email</p>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td class="small">@(student.Program?.Code ?? "—") / @student.Section</td>
+                                <td class="small">@(student.Company?.CompanyName ?? "—")</td>
+                                <td class="small">@student.HoursCompleted / @student.HoursRequired</td>
+                                <td>
+                                    <span class="badge @GetStatusBadge(student.OjtStatus)">@student.OjtStatus</span>
+                                </td>
+                                <td class="text-end">
+                                    <div class="d-flex justify-content-end gap-1">
+                                        <a class="btn btn-light btn-sm" href="/admin/users/students/@student.Id" title="View / Edit">
+                                            <i class="bi bi-eye me-1"></i> View
+                                        </a>
+                                        <button class="btn btn-outline-danger btn-sm" @onclick="() => RequestDelete(student)" title="Delete">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-3">
+                    <p class="text-muted small mb-0">
+                        Showing @(filteredStudents.Count == 0 ? 0 : (currentPage - 1) * pageSize + 1)
+                        to @Math.Min(currentPage * pageSize, filteredStudents.Count)
+                        of @filteredStudents.Count students
+                    </p>
+                    <nav aria-label="Students pagination">
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage - 1)" @onclick:preventDefault="true">Previous</a>
+                            </li>
+                            @for (var p = 1; p <= totalPages; p++)
+                            {
+                                var pageNum = p;
+                                <li class="page-item @(pageNum == currentPage ? "active" : "")">
+                                    <a class="page-link" href="#" @onclick="() => GoToPage(pageNum)" @onclick:preventDefault="true">@pageNum</a>
+                                </li>
+                            }
+                            <li class="page-item @(currentPage == totalPages || totalPages == 0 ? "disabled" : "")">
+                                <a class="page-link" href="#" @onclick="() => GoToPage(currentPage + 1)" @onclick:preventDefault="true">Next</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<StudentProfile> allStudents = [];
+    private List<StudentProfile> filteredStudents = [];
+    private List<Company> companies = [];
+    private List<AcademicProgram> programs = [];
+    private List<Gender> genders = [];
+    private List<AcademicYear> academicYears = [];
+    private List<OjtLocation> locations = []; // all active locations across companies
+    private string searchTerm = string.Empty;
+    private bool isLoading = true;
+    private string loadError = string.Empty;
+
+    private List<OjtLocation> LocationsForSelectedAddCompany =>
+        string.IsNullOrEmpty(addForm.CompanyId) || !int.TryParse(addForm.CompanyId, out var cid)
+            ? []
+            : locations.Where(l => l.CompanyId == cid).ToList();
+
+    // Add modal
+    private bool showAddModal;
+    private bool isSaving;
+    private bool addSuccess;
+    private bool addValidated;
+    private string addError = string.Empty;
+    private string photoError = string.Empty;
+    private string createdEmail = string.Empty;
+    private string createdPassword = string.Empty;
+    private AddStudentForm addForm = new();
+
+    // Delete
+    private StudentProfile? studentToDelete;
+    private bool isDeleting;
+
+    // Toast
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    // Pagination
+    private const int pageSize = 10;
+    private int currentPage = 1;
+    private List<StudentProfile> pagedStudents = [];
+    private int totalPages => (int)Math.Ceiling(filteredStudents.Count / (double)pageSize);
+
+    private void ApplyPaging()
+    {
+        if (currentPage > totalPages) currentPage = Math.Max(1, totalPages);
+        pagedStudents = filteredStudents
+            .Skip((currentPage - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages || page == currentPage) return;
+        currentPage = page;
+        ApplyPaging();
+    }
+
+    // ── Lifecycle ─────────────────────────────────────────────────────────
+    protected override void OnInitialized() { }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadStudentsAsync();
+    }
+
+    private async Task LoadStudentsAsync()
+    {
+        isLoading = true;
+        loadError = string.Empty;
+        StateHasChanged();
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            allStudents = await db.StudentProfiles
+                .AsNoTracking()
+                .Include(s => s.Company)
+                .Include(s => s.Program)
+                .Include(s => s.Gender)
+                .Include(s => s.AcademicYear)
+                .OrderByDescending(s => s.CreatedAt)
+                .Select(s => new StudentProfile
+                {
+                    Id = s.Id,
+                    UserId = s.UserId,
+                    StudentNo = s.StudentNo,
+                    FirstName = s.FirstName,
+                    LastName = s.LastName,
+                    Email = s.Email,
+                    ContactNo = s.ContactNo,
+                    ProgramId = s.ProgramId,
+                    Program = s.Program == null ? null : new AcademicProgram { Id = s.Program.Id, Code = s.Program.Code, Name = s.Program.Name },
+                    GenderId = s.GenderId,
+                    Gender = s.Gender == null ? null : new Gender { Id = s.Gender.Id, Code = s.Gender.Code, Name = s.Gender.Name },
+                    AcademicYearId = s.AcademicYearId,
+                    AcademicYear = s.AcademicYear == null ? null : new AcademicYear { Id = s.AcademicYear.Id, StartYear = s.AcademicYear.StartYear, EndYear = s.AcademicYear.EndYear },
+                    Section = s.Section,
+                    OjtStatus = s.OjtStatus,
+                    HoursCompleted = s.HoursCompleted,
+                    HoursRequired = s.HoursRequired,
+                    CompanyId = s.CompanyId,
+                    Company = s.Company,
+                    CreatedAt = s.CreatedAt,
+                    UpdatedAt = s.UpdatedAt,
+                    ProfileImageBase64 = null,
+                    ProfileImageType = null
+                })
+                .ToListAsync();
+
+            companies = await db.Companies
+                .AsNoTracking()
+                .OrderBy(c => c.CompanyName)
+                .ToListAsync();
+
+            programs = await db.Programs
+                .AsNoTracking()
+                .OrderBy(p => p.Name)
+                .ToListAsync();
+
+            genders = await db.Genders
+                .AsNoTracking()
+                .OrderBy(g => g.Name)
+                .ToListAsync();
+
+            academicYears = await db.AcademicYears
+                .AsNoTracking()
+                .OrderByDescending(a => a.StartYear)
+                .ToListAsync();
+
+            locations = await db.OjtLocations
+                .AsNoTracking()
+                .Where(l => l.IsActive)
+                .OrderBy(l => l.LocationName)
+                .ToListAsync();
+
+            ApplySearch();
+        }
+        catch (Exception ex)
+        {
+            loadError = $"Could not load students: {ex.Message}";
+            allStudents = [];
+            filteredStudents = [];
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    // ── Photo upload ──────────────────────────────────────────────────────
+    private async Task OnAddPhotoChanged(InputFileChangeEventArgs e)
+    {
+        photoError = string.Empty;
+        var file = e.File;
+        if (file.Size > 2 * 1024 * 1024) { photoError = "Image must be under 2 MB."; return; }
+        var allowed = new[] { "image/jpeg", "image/png" };
+        if (!allowed.Contains(file.ContentType)) { photoError = "Only JPG and PNG images are supported."; return; }
+        using var ms = new System.IO.MemoryStream();
+        await file.OpenReadStream(2 * 1024 * 1024).CopyToAsync(ms);
+        addForm.ProfileImageBase64 = Convert.ToBase64String(ms.ToArray());
+        addForm.ProfileImageType = file.ContentType;
+    }
+
+    private void ClearAddPhoto()
+    {
+        addForm.ProfileImageBase64 = null;
+        addForm.ProfileImageType = null;
+        photoError = string.Empty;
+    }
+
+    // ── Program → Hours Required auto-fill ──────────────────────────────
+    private void OnAddProgramChanged(ChangeEventArgs e)
+    {
+        addForm.ProgramId = e.Value?.ToString();
+        var selected = programs.FirstOrDefault(p => p.Id == addForm.ProgramId);
+        if (selected?.RequiredHours is int hrs && hrs > 0)
+        {
+            addForm.HoursRequired = hrs;
+        }
+    }
+
+    // Company → reset/filter Location dropdown
+    private void OnAddCompanyChanged(ChangeEventArgs e)
+    {
+        addForm.CompanyId = e.Value?.ToString();
+        var stillValid = !string.IsNullOrEmpty(addForm.OjtLocationId)
+            && LocationsForSelectedAddCompany.Any(l => l.Id.ToString() == addForm.OjtLocationId);
+        if (!stillValid)
+            addForm.OjtLocationId = null;
+    }
+
+    // ── Search ────────────────────────────────────────────────────────────
+    private void OnSearchChanged(ChangeEventArgs e)
+    {
+        searchTerm = e.Value?.ToString() ?? string.Empty;
+        ApplySearch();
+    }
+
+    private void ApplySearch()
+    {
+        currentPage = 1;
+        if (string.IsNullOrWhiteSpace(searchTerm)) { filteredStudents = allStudents; }
+        else
+        {
+            var term = searchTerm.Trim();
+            filteredStudents = allStudents
+                .Where(s =>
+                    s.FirstName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    s.LastName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    s.Email.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    s.StudentNo.Contains(term, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        ApplyPaging();
+    }
+
+    // ── Add modal ─────────────────────────────────────────────────────────
+    private void OpenAddModal()
+    {
+        addForm = new();
+        addError = string.Empty;
+        photoError = string.Empty;
+        addSuccess = false;
+        addValidated = false;
+        showAddModal = true;
+    }
+
+    private void CloseAddModal()
+    {
+        var wasSuccess = addSuccess;
+        showAddModal = false;
+        addSuccess = false;
+        if (wasSuccess)
+            _ = InvokeAsync(async () => await LoadStudentsAsync());
+    }
+
+    private async Task HandleAddStudent()
+    {
+        addValidated = true;
+        addError = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(addForm.FirstName) || string.IsNullOrWhiteSpace(addForm.LastName) ||
+            string.IsNullOrWhiteSpace(addForm.Email) || string.IsNullOrWhiteSpace(addForm.StudentNo))
+            return;
+
+        const string domain = "@southernchristiancollege.edu.ph";
+        if (!addForm.Email.Trim().EndsWith(domain, StringComparison.OrdinalIgnoreCase))
+        {
+            addError = $"Email must be a {domain} address.";
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            var existing = await UserManager.FindByEmailAsync(addForm.Email.Trim());
+            if (existing is not null) { addError = "An account with that email already exists."; return; }
+
+            var trimmedStudentNo = addForm.StudentNo.Trim();
+            var studentNoTaken = await db.StudentProfiles
+                .AnyAsync(s => s.StudentNo == trimmedStudentNo);
+            if (studentNoTaken)
+            {
+                addError = $"Student No. '{trimmedStudentNo}' is already in use.";
+                return;
+            }
+
+            var password = PasswordGenerator.Generate();
+            var newUser = new ApplicationUser
+            {
+                UserName = addForm.Email.Trim(),
+                Email = addForm.Email.Trim(),
+                FullName = $"{addForm.FirstName.Trim()} {addForm.LastName.Trim()}",
+                Role = "Student",
+                EmailConfirmed = true,
+                IsActive = true
+            };
+
+            var result = await UserManager.CreateAsync(newUser, password);
+            if (!result.Succeeded)
+            {
+                addError = result.Errors.FirstOrDefault()?.Description ?? "Could not create account.";
+                return;
+            }
+
+            if (!await RoleManager.RoleExistsAsync("Student"))
+                await RoleManager.CreateAsync(new IdentityRole("Student"));
+            await UserManager.AddToRoleAsync(newUser, "Student");
+
+            int? companyId = string.IsNullOrEmpty(addForm.CompanyId) ? null
+                : int.TryParse(addForm.CompanyId, out var cid) ? cid : null;
+
+            if (companyId.HasValue && !await db.Companies.AnyAsync(c => c.Id == companyId.Value))
+                companyId = null;
+
+            int? ojtLocationId = string.IsNullOrEmpty(addForm.OjtLocationId) ? null
+                : int.TryParse(addForm.OjtLocationId, out var lid) ? lid : null;
+
+            if (ojtLocationId.HasValue)
+            {
+                var validLocation = await db.OjtLocations
+                    .AnyAsync(l => l.Id == ojtLocationId.Value && l.CompanyId == companyId);
+                if (!validLocation)
+                    ojtLocationId = null;
+            }
+
+            var profile = new StudentProfile
+            {
+                UserId = newUser.Id,
+                StudentNo = trimmedStudentNo,
+                FirstName = addForm.FirstName.Trim(),
+                MiddleInitial = string.IsNullOrWhiteSpace(addForm.MiddleInitial) ? null : addForm.MiddleInitial.Trim(),
+                LastName = addForm.LastName.Trim(),
+                Email = addForm.Email.Trim(),
+                ContactNo = addForm.ContactNo?.Trim() ?? string.Empty,
+                ProgramId = string.IsNullOrEmpty(addForm.ProgramId) ? null : addForm.ProgramId,
+                GenderId = string.IsNullOrEmpty(addForm.GenderId) ? null : addForm.GenderId,
+                AcademicYearId = string.IsNullOrEmpty(addForm.AcademicYearId) ? null : addForm.AcademicYearId,
+                Section = addForm.Section?.Trim() ?? string.Empty,
+                CompanyId = companyId,
+                OjtLocationId = ojtLocationId,
+                HoursRequired = addForm.HoursRequired,
+                OjtStatus = "Pending",
+                ProfileImageBase64 = addForm.ProfileImageBase64,
+                ProfileImageType = addForm.ProfileImageType
+            };
+
+            db.StudentProfiles.Add(profile);
+            try { await db.SaveChangesAsync(); }
+            catch (DbUpdateException)
+            {
+                await UserManager.DeleteAsync(newUser);
+                addError = $"Student No. '{trimmedStudentNo}' is already in use.";
+                return;
+            }
+            catch
+            {
+                await UserManager.DeleteAsync(newUser);
+                addError = "Could not save student profile. Please try again.";
+                return;
+            }
+
+            createdEmail = newUser.Email!;
+            createdPassword = password;
+            addSuccess = true;
+        }
+        catch (Exception ex) { addError = $"Unexpected error: {ex.Message}"; }
+        finally { isSaving = false; }
+    }
+
+    // ── Delete (PERMANENT — wipes all related history) ────────────────────
+    private void RequestDelete(StudentProfile s) => studentToDelete = s;
+    private void CancelDelete() => studentToDelete = null;
+
+    private async Task ConfirmDelete()
+    {
+        if (studentToDelete is null) return;
+        isDeleting = true;
+        var name = $"{studentToDelete.FirstName} {studentToDelete.LastName}";
+        var id = studentToDelete.Id;
+        var userId = studentToDelete.UserId;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            // Delete children in FK-safe order (deepest dependents first):
+            // ApprovalRequest references Student, AttendanceRecord, AND
+            // DailyTimeRecord — all Restrict — so it must go first.
+            await db.ApprovalRequests.Where(a => a.StudentProfileId == id).ExecuteDeleteAsync();
+            await db.DailyTimeRecords.Where(d => d.StudentProfileId == id).ExecuteDeleteAsync();
+            await db.AttendanceRecords.Where(a => a.StudentProfileId == id).ExecuteDeleteAsync();
+            await db.Evaluations.Where(e => e.StudentProfileId == id).ExecuteDeleteAsync();
+            await db.Reports.Where(r => r.StudentProfileId == id).ExecuteDeleteAsync();
+
+            // Now the StudentProfile itself has no more dependents.
+            await db.StudentProfiles.Where(s => s.Id == id).ExecuteDeleteAsync();
+
+            // Remove the Identity login account too.
+            var u = await UserManager.FindByIdAsync(userId);
+            if (u is not null)
+                await UserManager.DeleteAsync(u);
+
+            studentToDelete = null;
+            ShowToast($"{name} and all related records have been permanently deleted.", true);
+            await LoadStudentsAsync();
+        }
+        catch (Exception ex)
+        {
+            studentToDelete = null;
+            ShowToast($"Could not delete the student: {ex.Message}", false);
+        }
+        finally { isDeleting = false; StateHasChanged(); }
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────
+    private static string GetInitials(string first, string last)
+        => $"{(first.Length > 0 ? first[0] : ' ')}{(last.Length > 0 ? last[0] : ' ')}".ToUpper().Trim();
+
+    private static string GetStatusBadge(string s) => s switch
+    {
+        "Active" => "text-bg-success",
+        "Pending" => "text-bg-warning",
+        "Completed" => "text-bg-secondary",
+        _ => "text-bg-light"
+    };
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    private async Task CopyToClipboard(string text)
+        => await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+
+    public void Dispose() => _toastTimer?.Dispose();
+
+    private class AddStudentForm
+    {
+        public string FirstName { get; set; } = string.Empty;
+        public string? MiddleInitial { get; set; }
+        public string LastName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string StudentNo { get; set; } = string.Empty;
+        public string? ContactNo { get; set; }
+        public string? ProgramId { get; set; }
+        public string? GenderId { get; set; }
+        public string? AcademicYearId { get; set; }
+        public string? Section { get; set; }
+        public string? CompanyId { get; set; }
+        public string? OjtLocationId { get; set; }
+        public int HoursRequired { get; set; } = 0;
+        public string? ProfileImageBase64 { get; set; }
+        public string? ProfileImageType { get; set; }
+    }
+}

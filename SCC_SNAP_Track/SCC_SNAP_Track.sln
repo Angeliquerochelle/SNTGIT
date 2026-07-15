@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.36908.2
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SCC_SNAP_Track", "SCC_SNAP_Track\SCC_SNAP_Track.csproj", "{BF81CB01-136C-485F-BDEB-255E65B8F76F}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{BF81CB01-136C-485F-BDEB-255E65B8F76F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BF81CB01-136C-485F-BDEB-255E65B8F76F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BF81CB01-136C-485F-BDEB-255E65B8F76F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BF81CB01-136C-485F-BDEB-255E65B8F76F}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {695241F3-6E07-45C2-88C8-4D2E7FA0DA7D}
+	EndGlobalSection
+EndGlobal

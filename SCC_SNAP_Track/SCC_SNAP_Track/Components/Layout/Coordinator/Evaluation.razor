@@ -1,0 +1,226 @@
+﻿@layout CoordinatorLayout
+@page "/coordinator/evaluations"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@using ModelEvaluation = SCC_SNAP_Track.Models.Evaluation
+@attribute [Authorize(Roles = "Coordinator")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Evaluation | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-star" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Department</p>
+                <h1 class="h3 mb-1">Evaluation</h1>
+                <p class="text-muted mb-0">Read-only view of supervisor evaluations for your department's students.</p>
+            </div>
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="p-5 text-center text-muted">
+            <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+            Loading evaluations…
+        </div>
+    }
+    else if (!hasDepartment)
+    {
+        <div class="panel p-5 text-center text-muted">
+            <i class="bi bi-diagram-3 d-block mb-2" style="font-size:2.5rem;"></i>
+            <p class="mb-0">You have not been assigned to a department yet. Contact the administrator.</p>
+        </div>
+    }
+    else
+    {
+        <div class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2 class="h5 mb-1 section-title">
+                        <i class="bi bi-clipboard-check" aria-hidden="true"></i>
+                        <span>Evaluations</span>
+                    </h2>
+                    <p class="text-muted mb-0">Submitted by company supervisors. Coordinators cannot edit these.</p>
+                </div>
+            </div>
+
+            <div class="row g-2 mb-3">
+                <div class="col-md-8">
+                    <input class="form-control" type="search" placeholder="Search by student name…"
+                           @bind="searchText" @bind:event="oninput" />
+                </div>
+                <div class="col-md-4">
+                    <select class="form-select" @bind="ratingFilter">
+                        <option value="">All ratings</option>
+                        <option value="4">4 stars &amp; up</option>
+                        <option value="3">3 stars &amp; up</option>
+                        <option value="2">2 stars &amp; up</option>
+                    </select>
+                </div>
+            </div>
+
+            @if (filteredEvaluations.Count == 0)
+            {
+                <div class="text-center text-muted py-4">
+                    <i class="bi bi-star d-block mb-2" style="font-size:1.8rem;"></i>
+                    <p class="mb-0 small">No evaluations found.</p>
+                </div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Student</th>
+                                <th>Evaluator</th>
+                                <th>Date</th>
+                                <th>Attendance</th>
+                                <th>Performance</th>
+                                <th>Behavior</th>
+                                <th>Skills</th>
+                                <th>Overall</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var e in filteredEvaluations)
+                            {
+                                <tr>
+                                    <td>
+                                        <p class="fw-semibold mb-0 small">@(e.Student?.FullName ?? "—")</p>
+                                        <p class="text-muted mb-0" style="font-size:.75rem;">@(e.Student?.StudentNo ?? "")</p>
+                                    </td>
+                                    <td class="small">@(e.EvaluatedBy?.FullName ?? "—")</td>
+                                    <td class="small">@e.EvaluationDate.ToString("MMM d, yyyy")</td>
+                                    <td class="small">@e.AttendanceRating / 5</td>
+                                    <td class="small">@e.PerformanceRating / 5</td>
+                                    <td class="small">@e.BehaviorRating / 5</td>
+                                    <td class="small">@e.SkillsRating / 5</td>
+                                    <td><span class="badge @GetRatingBadge(e.OverallRating)">@e.OverallRating.ToString("0.0")</span></td>
+                                    <td class="text-end">
+                                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => ViewEvaluation(e)">
+                                            <i class="bi bi-eye"></i> View
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@if (selectedEvaluation is not null)
+{
+    <div class="modal-backdrop-custom" @onclick="CloseModal">
+        <div class="modal-box" @onclick:stopPropagation="true">
+            <div class="d-flex justify-content-between align-items-start mb-3">
+                <h2 class="h5 mb-0">Evaluation — @(selectedEvaluation.Student?.FullName)</h2>
+                <button class="btn-close" @onclick="CloseModal" aria-label="Close"></button>
+            </div>
+            <div class="row g-3 mb-3">
+                <div class="col-md-6"><label class="form-label text-muted small mb-1">Evaluator</label><p class="fw-semibold mb-0">@(selectedEvaluation.EvaluatedBy?.FullName ?? "—")</p></div>
+                <div class="col-md-6"><label class="form-label text-muted small mb-1">Date</label><p class="fw-semibold mb-0">@selectedEvaluation.EvaluationDate.ToString("MMM d, yyyy")</p></div>
+                <div class="col-3"><label class="form-label text-muted small mb-1">Attendance</label><p class="fw-semibold mb-0">@selectedEvaluation.AttendanceRating / 5</p></div>
+                <div class="col-3"><label class="form-label text-muted small mb-1">Performance</label><p class="fw-semibold mb-0">@selectedEvaluation.PerformanceRating / 5</p></div>
+                <div class="col-3"><label class="form-label text-muted small mb-1">Behavior</label><p class="fw-semibold mb-0">@selectedEvaluation.BehaviorRating / 5</p></div>
+                <div class="col-3"><label class="form-label text-muted small mb-1">Skills</label><p class="fw-semibold mb-0">@selectedEvaluation.SkillsRating / 5</p></div>
+                <div class="col-12">
+                    <label class="form-label text-muted small mb-1">Overall Rating</label>
+                    <p class="mb-0"><span class="badge @GetRatingBadge(selectedEvaluation.OverallRating)">@selectedEvaluation.OverallRating.ToString("0.0") / 5</span></p>
+                </div>
+            </div>
+            <div>
+                <label class="form-label text-muted small mb-1">Comments</label>
+                <p class="mb-0">@(string.IsNullOrWhiteSpace(selectedEvaluation.Comments) ? "No comments provided." : selectedEvaluation.Comments)</p>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<ModelEvaluation> allEvaluations = [];
+    private bool isLoading = true;
+    private bool hasDepartment = true;
+    private string? coordinatorDepartmentId;
+
+    private string searchText = string.Empty;
+    private string ratingFilter = string.Empty;
+
+    private ModelEvaluation? selectedEvaluation;
+
+    private List<ModelEvaluation> filteredEvaluations => allEvaluations
+        .Where(e => string.IsNullOrWhiteSpace(searchText)
+            || (e.Student?.FullName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false))
+        .Where(e => string.IsNullOrEmpty(ratingFilter) || e.OverallRating >= double.Parse(ratingFilter))
+        .OrderByDescending(e => e.EvaluationDate)
+        .ToList();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            if (appUser is null) return;
+
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            var coordinator = await db.CoordinatorProfiles
+                .AsNoTracking()
+                .Where(c => c.UserId == appUser.Id)
+                .FirstOrDefaultAsync();
+
+            coordinatorDepartmentId = coordinator?.DepartmentId;
+            hasDepartment = !string.IsNullOrEmpty(coordinatorDepartmentId);
+            if (!hasDepartment) return;
+
+            // NOTE: assumes AcademicProgram has a DepartmentId FK linking it to Department.
+            allEvaluations = await db.Evaluations
+                .AsNoTracking()
+                .Include(e => e.Student)
+                .Include(e => e.EvaluatedBy)
+                .Where(e => e.Student != null && e.Student.Program != null
+                    && e.Student.Program.DepartmentId == coordinatorDepartmentId)
+                .OrderByDescending(e => e.EvaluationDate)
+                .ToListAsync();
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ViewEvaluation(ModelEvaluation e) => selectedEvaluation = e;
+    private void CloseModal() => selectedEvaluation = null;
+
+    private static string GetRatingBadge(double rating) => rating switch
+    {
+        >= 4 => "text-bg-success",
+        >= 3 => "text-bg-warning",
+        _ => "text-bg-danger"
+    };
+}

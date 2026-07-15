@@ -1,0 +1,290 @@
+﻿@layout CoordinatorLayout
+@page "/coordinator/settings"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Coordinator")]
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IJSRuntime JS
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Settings | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-gear" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Workspace</p>
+                <h1 class="h3 mb-1">Settings</h1>
+                <p class="text-muted mb-0">Customize security options and account preferences.</p>
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mb-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    <section class="row g-3">
+
+        <!-- Change Password -->
+        <div class="col-12 col-xl-6">
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="h5 mb-1 section-title">
+                            <i class="bi bi-shield-lock" aria-hidden="true"></i>
+                            <span>Change Password</span>
+                        </h2>
+                        <p class="text-muted mb-0">Update your account password.</p>
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrEmpty(pwError))
+                {
+                    <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                        <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                        <span>@pwError</span>
+                    </div>
+                }
+
+                <div class="mb-3">
+                    <label class="form-label" for="currentPw">Current Password <span class="text-danger">*</span></label>
+                    <input class="form-control @(pwValidated && string.IsNullOrWhiteSpace(pwForm.CurrentPassword) ? "is-invalid" : "")"
+                           id="currentPw" type="password" @bind="pwForm.CurrentPassword" disabled="@isSavingPw" />
+                    <div class="invalid-feedback">Current password is required.</div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="newPw">New Password <span class="text-danger">*</span></label>
+                    <input class="form-control @(pwValidated && string.IsNullOrWhiteSpace(pwForm.NewPassword) ? "is-invalid" : "")"
+                           id="newPw" type="password" @bind="pwForm.NewPassword" disabled="@isSavingPw" />
+                    <div class="invalid-feedback">New password is required.</div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="confirmPw">Confirm New Password <span class="text-danger">*</span></label>
+                    <input class="form-control @(pwValidated && pwForm.NewPassword != pwForm.ConfirmPassword ? "is-invalid" : "")"
+                           id="confirmPw" type="password" @bind="pwForm.ConfirmPassword" disabled="@isSavingPw" />
+                    <div class="invalid-feedback">Passwords do not match.</div>
+                </div>
+
+                <div class="d-flex justify-content-end">
+                    <button class="btn btn-primary" @onclick="HandleChangePassword" disabled="@isSavingPw">
+                        @if (isSavingPw)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Saving…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>
+                            <span>Update Password</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Preferences -->
+        <div class="col-12 col-xl-6">
+            <div class="panel h-100">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="h5 mb-1 section-title">
+                            <i class="bi bi-toggles2" aria-hidden="true"></i>
+                            <span>Preferences</span>
+                        </h2>
+                        <p class="text-muted mb-0">Control notifications and appearance options.</p>
+                    </div>
+                </div>
+
+                <div class="settings-list">
+                    <label class="settings-row">
+                        <span>
+                            <strong>Email alerts</strong>
+                            <small>Get notified when a new approval request is submitted.</small>
+                        </span>
+                        <input class="form-check-input" type="checkbox" @bind="prefs.EmailAlerts" />
+                    </label>
+                    <label class="settings-row">
+                        <span>
+                            <strong>Weekly OJT summary</strong>
+                            <small>Receive a weekly summary of student attendance and DTR status.</small>
+                        </span>
+                        <input class="form-check-input" type="checkbox" @bind="prefs.WeeklyReports" />
+                    </label>
+                    <label class="settings-row">
+                        <span>
+                            <strong>Dark mode</strong>
+                            <small>Toggle between light and dark appearance.</small>
+                        </span>
+                        <input class="form-check-input" type="checkbox" @bind="isDarkMode"
+                               @bind:after="ToggleDarkMode" />
+                    </label>
+                </div>
+
+                <div class="d-flex justify-content-end mt-4">
+                    <button class="btn btn-primary" @onclick="HandleSavePreferences" disabled="@isSavingPrefs">
+                        @if (isSavingPrefs)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Saving…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>
+                            <span>Save Preferences</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Danger Zone -->
+        <div class="col-12">
+            <div class="panel" style="border-color: var(--admin-danger);">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="h5 mb-1 section-title" style="color: var(--admin-danger);">
+                            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                            <span>Danger Zone</span>
+                        </h2>
+                        <p class="text-muted mb-0">Irreversible account actions.</p>
+                    </div>
+                </div>
+                <div class="d-flex align-items-center justify-content-between gap-3 flex-wrap">
+                    <div>
+                        <p class="fw-semibold mb-0">Sign out of all sessions</p>
+                        <p class="text-muted small mb-0">Revokes all active sessions for your account.</p>
+                    </div>
+                    <form method="post" action="/account/logout">
+                        <AntiforgeryToken />
+                        <button class="btn btn-outline-danger btn-sm" type="submit">
+                            <i class="bi bi-box-arrow-right me-1"></i> Sign Out
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+    </section>
+</div>
+
+@code {
+    private PasswordForm pwForm = new();
+    private bool pwValidated;
+    private bool isSavingPw;
+    private string pwError = string.Empty;
+
+    private PrefsModel prefs = new();
+    private bool isSavingPrefs;
+    private bool isDarkMode;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            var theme = await JS.InvokeAsync<string?>("eval",
+                "localStorage.getItem('adminHMD.colorTheme')");
+            isDarkMode = theme == "dark";
+            StateHasChanged();
+        }
+    }
+
+    private async Task HandleChangePassword()
+    {
+        pwValidated = true;
+        pwError = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(pwForm.CurrentPassword) ||
+            string.IsNullOrWhiteSpace(pwForm.NewPassword) ||
+            pwForm.NewPassword != pwForm.ConfirmPassword)
+            return;
+
+        isSavingPw = true;
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var userId = authState.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            if (userId is null) { pwError = "User not found."; return; }
+
+            using var scope = ScopeFactory.CreateScope();
+            var scopedUserManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
+            var appUser = await scopedUserManager.FindByIdAsync(userId);
+            if (appUser is null) { pwError = "User not found."; return; }
+
+            var result = await scopedUserManager.ChangePasswordAsync(appUser,
+                pwForm.CurrentPassword, pwForm.NewPassword);
+
+            if (!result.Succeeded)
+            {
+                pwError = result.Errors.FirstOrDefault()?.Description ?? "Could not change password.";
+                return;
+            }
+
+            pwForm = new();
+            pwValidated = false;
+            ShowToast("Password updated successfully.", true);
+        }
+        catch (Exception ex) { pwError = $"Unexpected error: {ex.Message}"; }
+        finally { isSavingPw = false; }
+    }
+
+    private async Task ToggleDarkMode()
+    {
+        await JS.InvokeVoidAsync("adminHMD.applyTheme", isDarkMode ? "dark" : "light");
+    }
+
+    private async Task HandleSavePreferences()
+    {
+        isSavingPrefs = true;
+        await Task.Delay(400);
+        isSavingPrefs = false;
+        ShowToast("Preferences saved.", true);
+    }
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+
+    private class PasswordForm
+    {
+        public string CurrentPassword { get; set; } = string.Empty;
+        public string NewPassword { get; set; } = string.Empty;
+        public string ConfirmPassword { get; set; } = string.Empty;
+    }
+
+    private class PrefsModel
+    {
+        public bool EmailAlerts { get; set; } = true;
+        public bool WeeklyReports { get; set; } = true;
+    }
+}

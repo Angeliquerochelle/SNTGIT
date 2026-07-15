@@ -1,0 +1,318 @@
+﻿@layout AdminLayout
+@page "/admin/dashboard"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbFactory
+@* 👆 palitan "ApplicationDbContext" kung lahi imong context class name *@
+
+<PageTitle>Dashboard | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon">
+                <i class="bi bi-speedometer2" aria-hidden="true"></i>
+            </span>
+            <div>
+                <p class="eyebrow mb-1">Overview</p>
+                <h1 class="h3 mb-1">Admin Dashboard</h1>
+                <p class="text-muted mb-0">
+                    Monitor OJT students, hours, and submissions.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="d-flex justify-content-center align-items-center py-5">
+            <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+        </div>
+    }
+    else
+    {
+        <section class="row g-3 mt-1" aria-label="Dashboard metrics">
+            <div class="col-12 col-sm-6 col-xl-3">
+                <article class="metric-card metric-primary">
+                    <div class="metric-top">
+                        <span class="metric-label">Total Students</span>
+                        <span class="metric-icon">
+                            <i class="bi bi-people" aria-hidden="true"></i>
+                        </span>
+                    </div>
+                    <div class="metric-value">@totalStudents</div>
+                    <div class="metric-meta">
+                        <span class="text-success">@activeStudents active this term</span>
+                    </div>
+                </article>
+            </div>
+            <div class="col-12 col-sm-6 col-xl-3">
+                <article class="metric-card metric-success">
+                    <div class="metric-top">
+                        <span class="metric-label">Hours Logged</span>
+                        <span class="metric-icon">
+                            <i class="bi bi-clock-history" aria-hidden="true"></i>
+                        </span>
+                    </div>
+                    <div class="metric-value">@hoursLoggedThisWeek.ToString("0")</div>
+                    <div class="metric-meta">
+                        <span class="text-success">This week</span>
+                    </div>
+                </article>
+            </div>
+            <div class="col-12 col-sm-6 col-xl-3">
+                <article class="metric-card metric-warning">
+                    <div class="metric-top">
+                        <span class="metric-label">Pending Reports</span>
+                        <span class="metric-icon">
+                            <i class="bi bi-file-earmark-text" aria-hidden="true"></i>
+                        </span>
+                    </div>
+                    <div class="metric-value">@pendingReports</div>
+                    <div class="metric-meta">
+                        <span class="text-warning">Awaiting review</span>
+                    </div>
+                </article>
+            </div>
+            <div class="col-12 col-sm-6 col-xl-3">
+                <article class="metric-card metric-danger">
+                    <div class="metric-top">
+                        <span class="metric-label">Expiring Soon</span>
+                        <span class="metric-icon">
+                            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                        </span>
+                    </div>
+                    <div class="metric-value">@expiringSoon</div>
+                    <div class="metric-meta">
+                        <span class="text-danger">OJT ending this month</span>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        @* ───────────────── Charts (adminHMD style) ───────────────── *@
+        <section class="row g-3 mt-1">
+            <div class="col-12 col-xl-8">
+                <div class="panel h-100">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="h5 mb-1 section-title">
+                                <i class="bi bi-bar-chart-line" aria-hidden="true"></i>
+                                <span>Hours Trend</span>
+                            </h2>
+                            <p class="text-muted mb-0">Total attendance hours logged, last 6 months.</p>
+                        </div>
+                    </div>
+                    <div class="chart-bars" aria-label="Hours trend chart">
+                        @foreach (var point in hoursTrend)
+                        {
+                            <div class="chart-column">
+                                <span style="height:@(point.HeightPercent)%"></span>
+                                <small>@point.MonthLabel</small>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+            <div class="col-12 col-xl-4">
+                <div class="panel h-100">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="h5 mb-1 section-title">
+                                <i class="bi bi-pie-chart" aria-hidden="true"></i>
+                                <span>OJT Status Mix</span>
+                            </h2>
+                            <p class="text-muted mb-0">Student distribution by OJT status.</p>
+                        </div>
+                    </div>
+                    <div class="donut-chart mx-auto" style="background: conic-gradient(
+                                var(--bs-primary) 0% @activePct%,
+                                var(--bs-warning) @activePct% @(activePct + pendingPct)%,
+                                var(--bs-success) @(activePct + pendingPct)% 100%);">
+                        <span>@activePct.ToString("0")%</span>
+                    </div>
+                    <div class="legend-list mt-4">
+                        <div><span class="legend-dot bg-primary"></span>Active<strong>@activePct.ToString("0")%</strong></div>
+                        <div><span class="legend-dot bg-warning"></span>Pending<strong>@pendingPct.ToString("0")%</strong></div>
+                        <div><span class="legend-dot bg-success"></span>Completed<strong>@completedPct.ToString("0")%</strong></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="panel mt-3">
+            <div class="panel-header">
+                <div>
+                    <h2 class="h5 mb-1 section-title">
+                        <i class="bi bi-people" aria-hidden="true"></i>
+                        <span>Recent Students</span>
+                    </h2>
+                    <p class="text-muted mb-0">Latest OJT activity across the portal.</p>
+                </div>
+                <a class="btn btn-outline-secondary btn-sm" href="/admin/users/students">
+                    Manage Students
+                </a>
+            </div>
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Student</th>
+                            <th scope="col">Company</th>
+                            <th scope="col">Hours</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Started</th>
+                            <th scope="col" class="text-end">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (recentStudents.Count == 0)
+                        {
+                            <tr>
+                                <td colspan="6" class="text-center text-muted py-4">No students yet.</td>
+                            </tr>
+                        }
+                        else
+                        {
+                            @foreach (var student in recentStudents)
+                            {
+                                <tr>
+                                    <td>
+                                        <p class="fw-semibold mb-0">@student.FullName</p>
+                                        <p class="text-muted small mb-0">@student.Email</p>
+                                    </td>
+                                    <td>@(student.Company?.CompanyName ?? "—")</td>
+                                    <td>@student.HoursCompleted / @student.HoursRequired</td>
+                                    <td>
+                                        <span class="badge @GetStatusBadge(student.OjtStatus)">
+                                            @student.OjtStatus
+                                        </span>
+                                    </td>
+                                    <td>@(student.OjtStartDate?.ToString("MMM dd, yyyy") ?? "—")</td>
+                                    <td class="text-end">
+                                        <a class="btn btn-light btn-sm"
+                                           href="/admin/users/students/{Id:int}@student.Id">View</a>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+</div>
+
+@code {
+    private bool isLoading = true;
+
+    private int totalStudents;
+    private int activeStudents;
+    private double hoursLoggedThisWeek;
+    private int pendingReports;
+    private int expiringSoon;
+
+    private double activePct;
+    private double pendingPct;
+    private double completedPct;
+
+    private List<StudentProfile> recentStudents = [];
+    private List<MonthlyHoursPoint> hoursTrend = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+
+        // ── Metric cards ────────────────────────────────────────────
+        totalStudents = await db.Set<StudentProfile>().CountAsync();
+
+        activeStudents = await db.Set<StudentProfile>()
+            .CountAsync(s => s.OjtStatus == "Active");
+
+        var startOfWeek = DateTime.Today.AddDays(-(int)DateTime.Today.DayOfWeek);
+        hoursLoggedThisWeek = await db.Set<AttendanceRecord>()
+            .Where(a => a.Date >= startOfWeek)
+            .SumAsync(a => (double?)a.TotalHours) ?? 0;
+
+        pendingReports = await db.Set<ApprovalRequest>()
+            .CountAsync(r => r.Type == "DTR" && r.Status == "Pending");
+
+        var in30Days = DateTime.Today.AddDays(30);
+        expiringSoon = await db.Set<StudentProfile>()
+            .CountAsync(s => s.OjtStatus == "Active"
+                           && s.OjtEndDate != null
+                           && s.OjtEndDate.Value.Date >= DateTime.Today
+                           && s.OjtEndDate.Value.Date <= in30Days);
+
+        // ── OJT Status Mix (donut) ──────────────────────────────────
+        var pendingCount = await db.Set<StudentProfile>().CountAsync(s => s.OjtStatus == "Pending");
+        var completedCount = await db.Set<StudentProfile>().CountAsync(s => s.OjtStatus == "Completed");
+        var statusTotal = totalStudents == 0 ? 1 : totalStudents; // avoid divide-by-zero
+
+        activePct = Math.Round(activeStudents * 100.0 / statusTotal, 1);
+        pendingPct = Math.Round(pendingCount * 100.0 / statusTotal, 1);
+        completedPct = Math.Round(completedCount * 100.0 / statusTotal, 1);
+
+        // ── Hours Trend (bar chart, last 6 months) ──────────────────
+        var sixMonthsAgo = DateTime.Today.AddMonths(-5);
+        sixMonthsAgo = new DateTime(sixMonthsAgo.Year, sixMonthsAgo.Month, 1);
+
+        var rawMonthly = await db.Set<AttendanceRecord>()
+            .Where(a => a.Date >= sixMonthsAgo)
+            .GroupBy(a => new { a.Date.Year, a.Date.Month })
+            .Select(g => new { g.Key.Year, g.Key.Month, Total = g.Sum(x => x.TotalHours) })
+            .ToListAsync();
+
+        var points = new List<MonthlyHoursPoint>();
+        for (var i = 5; i >= 0; i--)
+        {
+            var cursor = DateTime.Today.AddMonths(-i);
+            var match = rawMonthly.FirstOrDefault(m => m.Year == cursor.Year && m.Month == cursor.Month);
+            points.Add(new MonthlyHoursPoint
+            {
+                MonthLabel = cursor.ToString("MMM"),
+                TotalHours = match?.Total ?? 0
+            });
+        }
+
+        var maxHours = points.Count == 0 ? 0 : points.Max(p => p.TotalHours);
+        foreach (var p in points)
+        {
+            // Minimum 4% height so a zero month still shows a visible sliver of the bar track.
+            p.HeightPercent = maxHours <= 0
+                ? 4
+                : Math.Max(4, Math.Round(p.TotalHours / maxHours * 100, 0));
+        }
+        hoursTrend = points;
+
+        // ── Recent Students ─────────────────────────────────────────
+        recentStudents = await db.Set<StudentProfile>()
+            .Include(s => s.Company)
+            .OrderByDescending(s => s.CreatedAt)
+            .Take(5)
+            .ToListAsync();
+
+        isLoading = false;
+    }
+
+    private static string GetStatusBadge(string status) => status switch
+    {
+        "Active" => "text-bg-success",
+        "Pending" => "text-bg-warning",
+        "Completed" => "text-bg-primary",
+        _ => "text-bg-secondary"
+    };
+
+    private sealed class MonthlyHoursPoint
+    {
+        public string MonthLabel { get; set; } = string.Empty;
+        public double TotalHours { get; set; }
+        public double HeightPercent { get; set; }
+    }
+}

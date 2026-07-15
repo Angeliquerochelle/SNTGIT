@@ -1,0 +1,215 @@
+﻿@layout StudentLayout
+@page "/student/dashboard"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Roles = "Student")]
+
+<PageTitle>Dashboard | SNAP TRACK</PageTitle>
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon">
+                <i class="bi bi-speedometer2" aria-hidden="true"></i>
+            </span>
+            <div>
+                <p class="eyebrow mb-1">Overview</p>
+                <h1 class="h3 mb-1">Student Dashboard</h1>
+                <p class="text-muted mb-0">
+                    Track your OJT hours, attendance, and progress.
+                </p>
+            </div>
+        </div>
+        <div class="heading-actions">
+            <a class="btn btn-outline-secondary btn-sm" href="/student/attendance-history">
+                <i class="bi bi-calendar3" aria-hidden="true"></i> Attendance Records
+            </a>
+            <a class="btn btn-primary btn-sm" href="/student/time-in-out">
+                <i class="bi bi-camera" aria-hidden="true"></i> Time In / Time Out
+            </a>
+        </div>
+    </div>
+
+    <section class="row g-3 mt-1" aria-label="Dashboard metrics">
+        <div class="col-12 col-sm-6 col-xl-3">
+            <article class="metric-card metric-primary">
+                <div class="metric-top">
+                    <span class="metric-label">Total Required Hours</span>
+                    <span class="metric-icon">
+                        <i class="bi bi-flag" aria-hidden="true"></i>
+                    </span>
+                </div>
+                <div class="metric-value">@hoursRequired</div>
+                <div class="metric-meta">
+                    <span class="text-muted">OJT target</span>
+                </div>
+            </article>
+        </div>
+        <div class="col-12 col-sm-6 col-xl-3">
+            <article class="metric-card metric-success">
+                <div class="metric-top">
+                    <span class="metric-label">Completed Hours</span>
+                    <span class="metric-icon">
+                        <i class="bi bi-check2-circle" aria-hidden="true"></i>
+                    </span>
+                </div>
+                <div class="metric-value">@hoursCompleted</div>
+                <div class="metric-meta">
+                    <span class="text-success">Rendered so far</span>
+                </div>
+            </article>
+        </div>
+        <div class="col-12 col-sm-6 col-xl-3">
+            <article class="metric-card metric-warning">
+                <div class="metric-top">
+                    <span class="metric-label">Remaining Hours</span>
+                    <span class="metric-icon">
+                        <i class="bi bi-hourglass-split" aria-hidden="true"></i>
+                    </span>
+                </div>
+                <div class="metric-value">@hoursRemaining</div>
+                <div class="metric-meta">
+                    <span class="text-warning">Left to render</span>
+                </div>
+            </article>
+        </div>
+        <div class="col-12 col-sm-6 col-xl-3">
+            <article class="metric-card @(todayStatus == "Timed In" ? "metric-success" : "metric-danger")">
+                <div class="metric-top">
+                    <span class="metric-label">Today's Status</span>
+                    <span class="metric-icon">
+                        <i class="bi bi-person-check" aria-hidden="true"></i>
+                    </span>
+                </div>
+                <div class="metric-value" style="font-size:1.4rem;">@todayStatus</div>
+                <div class="metric-meta">
+                    <span class="@(todayStatus == "Timed In" ? "text-success" : "text-danger")">@todayNote</span>
+                </div>
+            </article>
+        </div>
+    </section>
+
+    <section class="row g-3 mt-1">
+        <div class="col-12 col-lg-8">
+            <div class="panel h-100">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="h5 mb-1 section-title">
+                            <i class="bi bi-clock-history" aria-hidden="true"></i>
+                            <span>Recent Attendance</span>
+                        </h2>
+                        <p class="text-muted mb-0">Your latest time-in / time-out activity.</p>
+                    </div>
+                    <a class="btn btn-outline-secondary btn-sm" href="/student/attendance-history">
+                        View All
+                    </a>
+                </div>
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th scope="col">Date</th>
+                                <th scope="col">Time In</th>
+                                <th scope="col">Time Out</th>
+                                <th scope="col">Hours</th>
+                                <th scope="col">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var record in recentAttendance)
+                            {
+                                <tr>
+                                    <td>@record.Date.ToString("MMM dd, yyyy")</td>
+                                    <td>@record.TimeIn</td>
+                                    <td>@record.TimeOut</td>
+                                    <td>@record.Hours</td>
+                                    <td>
+                                        <span class="badge @GetStatusBadge(record.Status)">
+                                            @record.Status
+                                        </span>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-lg-4">
+            <div class="panel h-100">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="h5 mb-1 section-title">
+                            <i class="bi bi-building" aria-hidden="true"></i>
+                            <span>Deployment Info</span>
+                        </h2>
+                        <p class="text-muted mb-0">Where you're currently deployed.</p>
+                    </div>
+                </div>
+                <div class="info-list mt-2">
+                    <div><span>Company</span><strong>@companyName</strong></div>
+                    <div><span>Supervisor</span><strong>@supervisorName</strong></div>
+                    <div><span>OJT Status</span><strong>@ojtStatus</strong></div>
+                    <div><span>Start Date</span><strong>@ojtStartDate.ToString("MMM dd, yyyy")</strong></div>
+                </div>
+            </div>
+        </div>
+    </section>
+</div>
+
+@code {
+    private int hoursRequired;
+    private int hoursCompleted;
+    private int hoursRemaining;
+    private string todayStatus = "Not Timed In";
+    private string todayNote = "You haven't timed in yet";
+
+    private string companyName = string.Empty;
+    private string supervisorName = string.Empty;
+    private string ojtStatus = string.Empty;
+    private DateTime ojtStartDate;
+
+    private List<AttendanceSummary> recentAttendance = [];
+
+    // ✅ No async keyword — placeholder data only, no real awaits yet
+    protected override void OnInitialized()
+    {
+        // TODO: replace with real IDbContextFactory calls scoped to the logged-in student
+        hoursRequired = 400;
+        hoursCompleted = 260;
+        hoursRemaining = hoursRequired - hoursCompleted;
+        todayStatus = "Timed In";
+        todayNote = "Since 8:02 AM";
+
+        companyName = "Shibuya Prefectural High";
+        supervisorName = "Masamichi Yaga";
+        ojtStatus = "Active";
+        ojtStartDate = new DateTime(2026, 3, 3);
+
+        recentAttendance =
+        [
+            new() { Date = new DateTime(2026, 6, 30), TimeIn = "8:02 AM", TimeOut = "5:01 PM", Hours = "8.0", Status = "Approved" },
+            new() { Date = new DateTime(2026, 6, 29), TimeIn = "7:58 AM", TimeOut = "5:00 PM", Hours = "8.0", Status = "Approved" },
+            new() { Date = new DateTime(2026, 6, 27), TimeIn = "8:10 AM", TimeOut = "4:45 PM", Hours = "7.5", Status = "Pending" },
+        ];
+    }
+
+    private static string GetStatusBadge(string status) => status switch
+    {
+        "Approved" => "text-bg-success",
+        "Pending" => "text-bg-warning",
+        "Rejected" => "text-bg-danger",
+        _ => "text-bg-secondary"
+    };
+
+    private sealed class AttendanceSummary
+    {
+        public DateTime Date { get; set; }
+        public string TimeIn { get; set; } = string.Empty;
+        public string TimeOut { get; set; } = string.Empty;
+        public string Hours { get; set; } = string.Empty;
+        public string Status { get; set; } = string.Empty;
+    }
+}

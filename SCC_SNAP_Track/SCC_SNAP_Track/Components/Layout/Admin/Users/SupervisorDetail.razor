@@ -1,0 +1,650 @@
+﻿@layout AdminLayout
+@page "/admin/users/supervisors/{Id:int}"
+@rendermode @(new InteractiveServerRenderMode())
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using SCC_SNAP_Track.Data
+@using SCC_SNAP_Track.Models
+@attribute [Authorize(Roles = "Admin")]
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>@(supervisor is null ? "Supervisor" : $"{supervisor.FirstName} {supervisor.LastName}") | SNAP TRACK</PageTitle>
+
+<!-- Delete confirm modal -->
+@if (showDeleteModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background:rgba(0,0,0,.45);">
+        <div class="modal-dialog modal-dialog-centered" style="max-width:420px;">
+            <div class="modal-content">
+                <div class="modal-body text-center py-4 px-4">
+                    <div class="mb-3" style="font-size:2.5rem;color:var(--bs-danger);">
+                        <i class="bi bi-person-x-fill"></i>
+                    </div>
+                    <h5 class="fw-bold mb-1">Remove Supervisor?</h5>
+                    <p class="text-muted mb-0">
+                        Permanently deletes <strong>@supervisor?.FirstName @supervisor?.LastName</strong>
+                        and their login account. This cannot be undone.
+                    </p>
+                </div>
+                <div class="modal-footer border-0 justify-content-center pt-0 pb-4 gap-2">
+                    <button class="btn btn-outline-secondary" @onclick="() => showDeleteModal = false" disabled="@isDeleting">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ConfirmDelete" disabled="@isDeleting">
+                        @if (isDeleting)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Removing…</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-trash me-1"></i>
+                            <span>Yes, Remove</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="container-fluid px-3 px-lg-4 py-4">
+
+    <div class="page-heading">
+        <div class="page-heading-copy">
+            <span class="page-icon"><i class="bi bi-person-badge" aria-hidden="true"></i></span>
+            <div>
+                <p class="eyebrow mb-1">Supervisors</p>
+                <h1 class="h3 mb-1">
+                    @(isLoading ? "Loading…" : supervisor is null ? "Not Found" : $"{supervisor.FirstName} {supervisor.LastName}")
+                </h1>
+                <p class="text-muted mb-0">View and manage this supervisor's profile.</p>
+            </div>
+        </div>
+        <div class="heading-actions d-flex gap-2">
+            <a class="btn btn-outline-secondary btn-sm" href="/admin/users/supervisors">
+                <i class="bi bi-arrow-left" aria-hidden="true"></i> Back
+            </a>
+            @if (supervisor is not null)
+            {
+                <button class="btn btn-outline-danger btn-sm" @onclick="() => showDeleteModal = true">
+                    <i class="bi bi-trash" aria-hidden="true"></i> Remove
+                </button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(toastMessage))
+    {
+        <div class="alert @toastClass d-flex align-items-center gap-2 mt-3 py-2" role="alert">
+            <i class="bi @toastIcon flex-shrink-0"></i>
+            <span>@toastMessage</span>
+        </div>
+    }
+
+    @if (isLoading)
+    {
+        <div class="p-5 text-center text-muted">
+            <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+            Loading supervisor profile…
+        </div>
+    }
+    else if (supervisor is null)
+    {
+        <div class="panel p-5 text-center text-muted">
+            <i class="bi bi-person-slash d-block mb-2" style="font-size:2.5rem;"></i>
+            <p class="mb-3">Supervisor not found or has been deleted.</p>
+            <a class="btn btn-outline-secondary btn-sm" href="/admin/users/supervisors">
+                <i class="bi bi-arrow-left me-1"></i> Back to Supervisors
+            </a>
+        </div>
+    }
+    else
+    {
+        <section class="row g-3 mt-0">
+
+            <!-- ── Left: profile card ─────────────────────────────────── -->
+            <div class="col-12 col-xl-4">
+                <div class="panel h-100 text-center profile-card">
+
+                    <div class="profile-cover" style="background:linear-gradient(135deg,#1a2347 0%,#2d3d8f 100%);min-height:80px;"></div>
+
+                    <div style="margin-top:-36px;position:relative;z-index:1;display:inline-block;">
+                        @if (isPhotoLoading)
+                        {
+                            <div class="rounded-circle d-flex align-items-center justify-content-center"
+                                 style="width:72px;height:72px;background:#e9ecef;border:3px solid white;">
+                                <div class="spinner-border spinner-border-sm text-muted" role="status" aria-hidden="true"></div>
+                            </div>
+                        }
+                        else if (!string.IsNullOrEmpty(previewImageBase64))
+                        {
+                            <img src="data:@previewImageType;base64,@previewImageBase64"
+                                 class="rounded-circle"
+                                 style="width:72px;height:72px;object-fit:cover;border:3px solid #d4af37;"
+                                 alt="Preview" />
+                        }
+                        else if (!string.IsNullOrEmpty(supervisor.ProfileImageBase64))
+                        {
+                            <img src="data:@supervisor.ProfileImageType;base64,@supervisor.ProfileImageBase64"
+                                 class="rounded-circle"
+                                 style="width:72px;height:72px;object-fit:cover;border:3px solid white;"
+                                 alt="@supervisor.FirstName" />
+                        }
+                        else
+                        {
+                            <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white"
+                                 style="width:72px;height:72px;background:#1a2347;font-size:1.3rem;border:3px solid white;">
+                                @GetInitials(supervisor.FirstName, supervisor.LastName)
+                            </div>
+                        }
+                    </div>
+
+                    <div class="mt-2 mb-3">
+                        <div class="d-flex justify-content-center gap-2 flex-wrap">
+                            <label class="btn btn-outline-secondary btn-sm mb-0" style="cursor:pointer;" title="Upload new photo">
+                                <i class="bi bi-camera me-1"></i>
+                                @(string.IsNullOrEmpty(supervisor.ProfileImageBase64) && string.IsNullOrEmpty(previewImageBase64) ? "Add Photo" : "Change Photo")
+                                <InputFile OnChange="OnPhotoChanged" accept="image/jpeg,image/png" style="display:none;" disabled="@isSaving" />
+                            </label>
+                            @if (!string.IsNullOrEmpty(supervisor.ProfileImageBase64) || !string.IsNullOrEmpty(previewImageBase64))
+                            {
+                                <button class="btn btn-outline-danger btn-sm"
+                                        @onclick="RemovePhoto"
+                                        @onclick:preventDefault="true"
+                                        @onclick:stopPropagation="true"
+                                        disabled="@isSaving"
+                                        type="button"
+                                        title="Remove photo">
+                                    <i class="bi bi-x-lg"></i>
+                                </button>
+                            }
+                        </div>
+                        @if (!string.IsNullOrEmpty(photoError))
+                        {
+                            <p class="text-danger small mb-0 mt-1"><i class="bi bi-exclamation-circle me-1"></i>@photoError</p>
+                        }
+                        @if (!string.IsNullOrEmpty(previewImageBase64))
+                        {
+                            <p class="text-warning small mb-0 mt-1">
+                                <i class="bi bi-clock-history me-1"></i>Unsaved — click Save Changes to apply.
+                            </p>
+                        }
+                        @if (photoPendingRemoval)
+                        {
+                            <p class="text-warning small mb-0 mt-1">
+                                <i class="bi bi-clock-history me-1"></i>Photo removal pending — click Save Changes to apply.
+                            </p>
+                        }
+                        <p class="text-muted mb-0 mt-1" style="font-size:.7rem;">JPG or PNG · max 2 MB</p>
+                    </div>
+
+                    <h2 class="h5 mb-1">@supervisor.FirstName @supervisor.LastName</h2>
+                    <p class="text-muted mb-3 small">@(string.IsNullOrWhiteSpace(supervisor.Position) ? "Supervisor" : supervisor.Position)</p>
+
+                    <div class="d-flex justify-content-center gap-2 mb-3">
+                        <span class="badge text-bg-primary">Supervisor</span>
+                        <span class="badge text-bg-success">Active</span>
+                    </div>
+
+                    <div class="info-list mt-2 text-start">
+                        <div><span>Email</span><strong class="text-break" style="font-size:.8rem;">@supervisor.Email</strong></div>
+                        <div><span>Gender</span><strong>@(supervisor.Gender?.Name ?? "—")</strong></div>
+                        <div><span>Company</span><strong>@(supervisor.Company?.CompanyName ?? "—")</strong></div>
+                        <div><span>Position</span><strong>@(string.IsNullOrWhiteSpace(supervisor.Position) ? "—" : supervisor.Position)</strong></div>
+                        <div><span>Contact</span><strong>@(string.IsNullOrWhiteSpace(supervisor.ContactNo) ? "—" : supervisor.ContactNo)</strong></div>
+                        <div><span>Joined</span><strong>@supervisor.CreatedAt.ToLocalTime().ToString("MMM d, yyyy")</strong></div>
+                        @if (supervisor.UpdatedAt.HasValue)
+                        {
+                            <div><span>Updated</span><strong>@supervisor.UpdatedAt.Value.ToLocalTime().ToString("MMM d, yyyy")</strong></div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- ── Right: edit form ──────────────────────────────────── -->
+            <div class="col-12 col-xl-8">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2 class="h5 mb-1 section-title">
+                                <i class="bi bi-person-gear" aria-hidden="true"></i>
+                                <span>Edit Profile</span>
+                            </h2>
+                            <p class="text-muted mb-0">Update this supervisor's details.</p>
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(editError))
+                    {
+                        <div class="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                            <i class="bi bi-exclamation-circle-fill flex-shrink-0"></i>
+                            <span>@editError</span>
+                        </div>
+                    }
+
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="editFirstName">First Name <span class="text-danger">*</span></label>
+                            <input class="form-control @(editValidated && string.IsNullOrWhiteSpace(editForm.FirstName) ? "is-invalid" : "")"
+                                   id="editFirstName" type="text" @bind="editForm.FirstName" disabled="@isSaving" />
+                            <div class="invalid-feedback">First name is required.</div>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label" for="editMiddleInitial">M.I.</label>
+                            <input class="form-control" id="editMiddleInitial" type="text" maxlength="2"
+                                   @bind="editForm.MiddleInitial" disabled="@isSaving" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="editLastName">Last Name <span class="text-danger">*</span></label>
+                            <input class="form-control @(editValidated && string.IsNullOrWhiteSpace(editForm.LastName) ? "is-invalid" : "")"
+                                   id="editLastName" type="text" @bind="editForm.LastName" disabled="@isSaving" />
+                            <div class="invalid-feedback">Last name is required.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="editEmail">Email <span class="text-danger">*</span></label>
+                            <input class="form-control @(editValidated && string.IsNullOrWhiteSpace(editForm.Email) ? "is-invalid" : "")"
+                                   id="editEmail" type="email" @bind="editForm.Email" disabled="@isSaving" />
+                            <div class="invalid-feedback">A valid email is required.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="editContactNo">Contact No.</label>
+                            <input class="form-control" id="editContactNo" type="tel" @bind="editForm.ContactNo" disabled="@isSaving" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="editPosition">Position</label>
+                            <input class="form-control" id="editPosition" type="text" @bind="editForm.Position" disabled="@isSaving" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="editGender">Gender</label>
+                            <select class="form-select" id="editGender" @bind="editForm.GenderId" disabled="@isSaving">
+                                <option value="">— Select gender —</option>
+                                @foreach (var g in genders)
+                                {
+                                    <option value="@g.Id">@g.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="editCompany">Company</label>
+                            <select class="form-select" id="editCompany" @bind="editForm.CompanyId" disabled="@isSaving">
+                                <option value="">— Select company —</option>
+                                @foreach (var c in companies)
+                                {
+                                    <option value="@c.Id">@c.CompanyName</option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-end gap-2 mt-4">
+                        <button class="btn btn-outline-secondary" @onclick="ResetForm" disabled="@isSaving">
+                            Discard Changes
+                        </button>
+                        <button class="btn btn-primary" @onclick="HandleSave" disabled="@isSaving">
+                            @if (isSaving)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                <span>Saving…</span>
+                            }
+                            else
+                            {
+                                <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>
+                                <span>Save Changes</span>
+                            }
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private SupervisorProfile? supervisor;
+    private List<Company> companies = [];
+    private List<Gender> genders = [];
+    private bool isLoading = true;
+    private bool isPhotoLoading = true;
+    private bool isSaving;
+    private bool isDeleting;
+    private bool showDeleteModal;
+    private bool editValidated;
+    private string editError = string.Empty;
+    private string photoError = string.Empty;
+    private EditSupervisorForm editForm = new();
+
+    private string? previewImageBase64;
+    private string? previewImageType;
+    private bool photoPendingRemoval;
+
+    private string toastMessage = string.Empty;
+    private string toastClass = "alert-success";
+    private string toastIcon = "bi-check-circle-fill";
+    private System.Timers.Timer? _toastTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadSupervisorAsync();
+    }
+
+    private async Task LoadSupervisorAsync()
+    {
+        isLoading = true;
+        isPhotoLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+
+            supervisor = await db.SupervisorProfiles
+                .AsNoTracking()
+                .Include(s => s.Company)
+                .Include(s => s.Gender)
+                .Select(s => new SupervisorProfile
+                {
+                    Id = s.Id,
+                    UserId = s.UserId,
+                    FirstName = s.FirstName,
+                    MiddleInitial = s.MiddleInitial,
+                    LastName = s.LastName,
+                    Email = s.Email,
+                    ContactNo = s.ContactNo,
+                    Position = s.Position,
+                    CompanyId = s.CompanyId,
+                    Company = s.Company == null ? null : new Company { Id = s.Company.Id, CompanyName = s.Company.CompanyName },
+                    GenderId = s.GenderId,
+                    Gender = s.Gender == null ? null : new Gender { Id = s.Gender.Id, Code = s.Gender.Code, Name = s.Gender.Name },
+                    CreatedAt = s.CreatedAt,
+                    UpdatedAt = s.UpdatedAt,
+                    ProfileImageBase64 = null,
+                    ProfileImageType = null
+                })
+                .FirstOrDefaultAsync(s => s.Id == Id);
+
+            companies = await db.Companies.AsNoTracking().OrderBy(c => c.CompanyName).ToListAsync();
+            genders = await db.Genders.AsNoTracking().OrderBy(g => g.Name).ToListAsync();
+
+            if (supervisor is not null) PopulateForm(supervisor);
+        }
+        catch (Exception ex)
+        {
+            editError = $"Could not load supervisor: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+
+        if (supervisor is not null)
+            await LoadPhotoAsync();
+    }
+
+    private async Task LoadPhotoAsync()
+    {
+        isPhotoLoading = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var photo = await db.SupervisorProfiles
+                .AsNoTracking()
+                .Where(s => s.Id == Id)
+                .Select(s => new { s.ProfileImageBase64, s.ProfileImageType })
+                .FirstOrDefaultAsync();
+
+            if (photo is not null && supervisor is not null)
+            {
+                supervisor.ProfileImageBase64 = photo.ProfileImageBase64;
+                supervisor.ProfileImageType = photo.ProfileImageType;
+            }
+        }
+        catch { }
+        finally
+        {
+            isPhotoLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void PopulateForm(SupervisorProfile s)
+    {
+        editForm = new EditSupervisorForm
+        {
+            FirstName = s.FirstName,
+            MiddleInitial = s.MiddleInitial,
+            LastName = s.LastName,
+            Email = s.Email,
+            ContactNo = s.ContactNo,
+            Position = s.Position,
+            CompanyId = s.CompanyId?.ToString(),
+            GenderId = s.GenderId
+        };
+        previewImageBase64 = null;
+        previewImageType = null;
+        photoPendingRemoval = false;
+    }
+
+    private void ResetForm()
+    {
+        if (supervisor is not null) PopulateForm(supervisor);
+        editValidated = false;
+        editError = string.Empty;
+        photoError = string.Empty;
+    }
+
+    private async Task OnPhotoChanged(InputFileChangeEventArgs e)
+    {
+        photoError = string.Empty;
+        var file = e.File;
+        if (file.Size > 2 * 1024 * 1024) { photoError = "Image must be under 2 MB."; return; }
+        var allowed = new[] { "image/jpeg", "image/png" };
+        if (!allowed.Contains(file.ContentType)) { photoError = "Only JPG and PNG images are supported."; return; }
+        using var ms = new System.IO.MemoryStream();
+        await file.OpenReadStream(2 * 1024 * 1024).CopyToAsync(ms);
+        previewImageBase64 = Convert.ToBase64String(ms.ToArray());
+        previewImageType = file.ContentType;
+        photoPendingRemoval = false;
+    }
+
+    private void RemovePhoto()
+    {
+        previewImageBase64 = null;
+        previewImageType = null;
+        photoPendingRemoval = true;
+        photoError = string.Empty;
+
+        if (supervisor is not null)
+        {
+            supervisor.ProfileImageBase64 = null;
+            supervisor.ProfileImageType = null;
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task HandleSave()
+    {
+        editValidated = true;
+        editError = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(editForm.FirstName) || string.IsNullOrWhiteSpace(editForm.LastName) ||
+            string.IsNullOrWhiteSpace(editForm.Email))
+            return;
+
+        if (supervisor is null) return;
+        isSaving = true;
+
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.SupervisorProfiles.FindAsync(supervisor.Id);
+            if (record is null) { editError = "Supervisor record not found."; return; }
+
+            var newEmail = editForm.Email.Trim();
+            var emailChanged = !string.Equals(record.Email, newEmail, StringComparison.OrdinalIgnoreCase);
+
+            var identityUser = await UserManager.FindByIdAsync(record.UserId);
+            if (identityUser is null)
+            {
+                editError = "Could not find this supervisor's login account.";
+                return;
+            }
+
+            if (emailChanged)
+            {
+                var emailResult = await UserManager.SetEmailAsync(identityUser, newEmail);
+                if (!emailResult.Succeeded)
+                {
+                    editError = emailResult.Errors.FirstOrDefault()?.Description ?? "Could not update login email.";
+                    return;
+                }
+
+                var userNameResult = await UserManager.SetUserNameAsync(identityUser, newEmail);
+                if (!userNameResult.Succeeded)
+                {
+                    editError = userNameResult.Errors.FirstOrDefault()?.Description ?? "Could not update login username.";
+                    return;
+                }
+
+                identityUser.EmailConfirmed = true;
+            }
+
+            int? companyId = string.IsNullOrEmpty(editForm.CompanyId) ? null
+                : int.TryParse(editForm.CompanyId, out var cid) ? cid : null;
+            if (companyId.HasValue && !await db.Companies.AnyAsync(c => c.Id == companyId.Value))
+                companyId = null;
+
+            identityUser.FullName = $"{editForm.FirstName.Trim()} {editForm.LastName.Trim()}";
+            var updateResult = await UserManager.UpdateAsync(identityUser);
+            if (!updateResult.Succeeded)
+            {
+                editError = updateResult.Errors.FirstOrDefault()?.Description ?? "Could not update account.";
+                return;
+            }
+
+            record.FirstName = editForm.FirstName.Trim();
+            record.MiddleInitial = string.IsNullOrWhiteSpace(editForm.MiddleInitial) ? null : editForm.MiddleInitial.Trim();
+            record.LastName = editForm.LastName.Trim();
+            record.Email = newEmail;
+            record.ContactNo = editForm.ContactNo?.Trim() ?? string.Empty;
+            record.Position = editForm.Position?.Trim() ?? string.Empty;
+            record.CompanyId = companyId;
+            record.GenderId = string.IsNullOrEmpty(editForm.GenderId) ? null : editForm.GenderId;
+            record.UpdatedAt = DateTime.UtcNow;
+
+            if (!string.IsNullOrEmpty(previewImageBase64))
+            {
+                record.ProfileImageBase64 = previewImageBase64;
+                record.ProfileImageType = previewImageType;
+            }
+            else if (photoPendingRemoval)
+            {
+                record.ProfileImageBase64 = null;
+                record.ProfileImageType = null;
+            }
+
+            await db.SaveChangesAsync();
+
+            supervisor = await db.SupervisorProfiles
+                .AsNoTracking()
+                .Where(s => s.Id == Id)
+                .Select(s => new SupervisorProfile
+                {
+                    Id = s.Id,
+                    UserId = s.UserId,
+                    FirstName = s.FirstName,
+                    MiddleInitial = s.MiddleInitial,
+                    LastName = s.LastName,
+                    Email = s.Email,
+                    ContactNo = s.ContactNo,
+                    Position = s.Position,
+                    CompanyId = s.CompanyId,
+                    Company = s.Company == null ? null : new Company { Id = s.Company.Id, CompanyName = s.Company.CompanyName },
+                    GenderId = s.GenderId,
+                    Gender = s.Gender == null ? null : new Gender { Id = s.Gender.Id, Code = s.Gender.Code, Name = s.Gender.Name },
+                    CreatedAt = s.CreatedAt,
+                    UpdatedAt = s.UpdatedAt,
+                    ProfileImageBase64 = null,
+                    ProfileImageType = null
+                })
+                .FirstOrDefaultAsync();
+
+            previewImageBase64 = null;
+            previewImageType = null;
+            photoPendingRemoval = false;
+
+            ShowToast(emailChanged
+                ? "Profile saved. Their login email has changed."
+                : "Profile saved successfully.", true);
+            editValidated = false;
+
+            if (supervisor is not null)
+                await LoadPhotoAsync();
+        }
+        catch (Exception ex) { editError = $"Could not save changes: {ex.Message}"; }
+        finally { isSaving = false; }
+    }
+
+    private async Task ConfirmDelete()
+    {
+        if (supervisor is null) return;
+        isDeleting = true;
+        try
+        {
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var record = await db.SupervisorProfiles.FindAsync(supervisor.Id);
+            if (record is not null) { db.SupervisorProfiles.Remove(record); await db.SaveChangesAsync(); }
+            var u = await UserManager.FindByIdAsync(supervisor.UserId);
+            if (u is not null) await UserManager.DeleteAsync(u);
+            Nav.NavigateTo("/admin/users/supervisors");
+        }
+        catch
+        {
+            showDeleteModal = false;
+            ShowToast("Could not delete the supervisor. Please try again.", false);
+        }
+        finally { isDeleting = false; }
+    }
+
+    private static string GetInitials(string first, string last)
+        => $"{(first.Length > 0 ? first[0] : ' ')}{(last.Length > 0 ? last[0] : ' ')}".ToUpper().Trim();
+
+    private void ShowToast(string message, bool success)
+    {
+        _toastTimer?.Dispose();
+        toastMessage = message;
+        toastClass = success ? "alert-success" : "alert-danger";
+        toastIcon = success ? "bi-check-circle-fill" : "bi-exclamation-circle-fill";
+        _toastTimer = new System.Timers.Timer(4000);
+        _toastTimer.Elapsed += (_, _) =>
+        {
+            toastMessage = string.Empty;
+            _toastTimer?.Dispose();
+            InvokeAsync(StateHasChanged);
+        };
+        _toastTimer.AutoReset = false;
+        _toastTimer.Start();
+    }
+
+    public void Dispose() => _toastTimer?.Dispose();
+
+    private class EditSupervisorForm
+    {
+        public string FirstName { get; set; } = string.Empty;
+        public string? MiddleInitial { get; set; }
+        public string LastName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string? ContactNo { get; set; }
+        public string? Position { get; set; }
+        public string? CompanyId { get; set; }
+        public string? GenderId { get; set; }
+    }
+}
